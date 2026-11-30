@@ -1,3 +1,4 @@
+import { printOrderSheet } from './print-views.js';
 import { fillings } from './catalog.js';
 
 import { e, brl, decimal, dateBR, option, options, input, money, area, select, checkbox, blank, badge, maps, whatsapp, brand, editLink, statuses } from './ui.js';
@@ -248,9 +249,13 @@ function receipt(list, get, url, company, user) {
   const orders = id ? [get('pedidos',id)].filter(Boolean) : list('pedidos').filter(o => o.customerId === client?.id && o.status !== 'Cancelado');
   const customer = id ? get('clientes', orders[0]?.customerId ?? 0) : client;
   if (!orders.length) return blank('Nenhum pedido encontrado','Volte à lista e selecione um pedido.');
+  if (id && ['a5','a4-duplo'].includes(url.searchParams.get('papel'))) return printOrderSheet(list,get,url,company);
   const sum = key => brl(orders.reduce((total,o) => total + (o[key] || 0),0));
   return `<section class="panel receipt"><div class="panel-head">${brand(company.logo)}<div><h2>${id ? 'Ficha de pedido' : 'Pedido consolidado'}</h2><p>${e(company.tradeName || 'Delícias da Li')}</p></div>
-    <div class="links no-print print">${id ? orderMessages(orders[0],customer) + proofLink(orders[0]) + (user.role === 'admin' ? deleteLink(orders[0]) : '') : ''}<button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div><div class="receipt-body">
+    <div class="links no-print print">${id ? orderMessages(orders[0],customer) + proofLink(orders[0]) + (user.role === 'admin' ? deleteLink(orders[0]) : '') : ''}
+    ${id ? `<a class="button secondary" href="/pedidos?ficha=${id}&amp;papel=a5">Impressão A5</a>
+    <a class="button secondary" href="/pedidos?ficha=${id}&amp;papel=a4-duplo">2 fichas em A4</a>` : ''}
+    <button type="button" class="secondary" id="print">${id ? 'Imprimir ficha completa' : 'Imprimir / PDF'}</button></div></div><div class="receipt-body">
     ${company.legalName || company.cnpj ? `<p class="muted">${e(company.legalName)}${company.cnpj ? ' · CNPJ ' + e(company.cnpj) : ''}</p>` : ''}
     <h3>Cliente · ${e(customer?.name)} · +${e(customer?.phone)}</h3>
     ${orders.map(o => `<article class="receipt-order"><h3>Pedido #${o.id} · ${dateBR(o.date)} às ${e(o.start)}${o.end ? ' até ' + e(o.end) : ''}</h3>
