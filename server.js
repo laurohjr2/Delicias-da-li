@@ -221,4 +221,4 @@ const server = createServer(async (req, res) => {
     return send('text/plain; charset=utf-8', 'Erro ao processar a solicitação.', 500);
   }
 });
-server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => console.log('Delícias da Li pronta na porta', server.address().port));
+server.listen(Number(process.env.PORT || 3001), process.env.HOST || '127.0.0.1', () => console.log('Delícias da Li pronta na porta', server.address().port));

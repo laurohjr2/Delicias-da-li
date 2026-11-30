@@ -15,7 +15,7 @@ docker compose up --build -d
 
 Os comandos pressupõem que a branch `feat/sistema-delicias-da-li` foi publicada no GitHub. Se a versão já estiver em `main`, use `git switch main`. Se o projeto já estiver clonado, execute `git fetch origin` antes de trocar para uma branch recém-publicada.
 
-Abra http://localhost:3000 e crie a primeira conta administradora. Depois do login, a aba **Usuários** permite cadastrar administradores e operadores. Em **Identidade visual**, selecione e salve o arquivo da logo em PNG, JPG ou WebP de até 500 KB.
+Abra http://localhost:3001 e crie a primeira conta administradora. Depois do login, a aba **Usuários** permite cadastrar administradores e operadores. Em **Identidade visual**, selecione e salve o arquivo da logo em PNG, JPG ou WebP de até 500 KB.
 
 ## Atualizar e operar
 
@@ -28,7 +28,7 @@ docker compose ps
 docker compose logs --tail 80 app
 ```
 
-Use `docker compose down` para parar. O volume `delicias-data` conserva os dados entre reinícios e atualizações. O comando `docker compose down -v` apaga o banco. Se a porta 3000 estiver ocupada, defina `$env:APP_PORT = "3001"` antes de iniciar e acesse http://localhost:3001.
+Use `docker compose down` para parar. O volume `delicias-data` conserva os dados entre reinícios e atualizações. O comando `docker compose down -v` apaga o banco. Se a porta 3001 estiver ocupada, defina `$env:APP_PORT = "3002"` antes de iniciar e acesse http://localhost:3002.
 
 ## Fluxo de trabalho
 
@@ -39,4 +39,4 @@ Use `docker compose down` para parar. O volume `delicias-data` conserva os dados
 
 ## Desenvolvimento sem Docker
 
-Use Node.js 24 ou superior. Execute `npm start` e abra http://localhost:3000. O Node fornece o SQLite e o projeto não requer instalação de pacotes npm. Nesse modo, o banco é criado em `data/`.
+Use Node.js 24 ou superior. Execute `npm start` e abra http://localhost:3001. O Node fornece o SQLite e o projeto não requer instalação de pacotes npm. Nesse modo, o banco é criado em `data/`.

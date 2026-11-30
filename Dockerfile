@@ -4,5 +4,5 @@ COPY --chown=node:node package.json server.js catalog.js views.js ./
 COPY --chown=node:node public ./public
 RUN mkdir /app/data && chown node:node /app/data
 USER node
-EXPOSE 3000
+EXPOSE 3001
 CMD ["node", "server.js"]
