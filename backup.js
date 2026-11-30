@@ -23,7 +23,7 @@ function validRecord(kind, value) {
       && optional(value.loyaltyHistory, rows => Array.isArray(rows) && rows.every(row => object(row) && date(row.date) && text(row.note)));
   }
   if (kind === 'ingredientes') return text(value.name) && units.includes(value.unit) && measure(value.stock);
-  if (kind === 'catalogo') {
+  if (['catalogo','catalogo_excluidos'].includes(kind)) {
     return text(value.name) && text(value.category) && text(value.description) && integer(value.price)
       && optional(value.menuPhoto,image)
       && optional(value.recipe, recipe => object(recipe) && integer(recipe.yield) && recipe.yield > 0
@@ -83,7 +83,7 @@ export function validBackup(snapshot) {
     }
   }
   if (!admin || snapshot.records.some(row => ['pedidos','pedidos_excluidos','orcamentos'].includes(row.kind) && !customerIds.has(row.value.customerId))) return false;
-  if (snapshot.records.some(row => row.kind === 'catalogo'
+  if (snapshot.records.some(row => ['catalogo','catalogo_excluidos'].includes(row.kind)
     && row.value.recipe?.ingredients.some(item => !ingredientIds.has(item.id)))) return false;
   for (const row of snapshot.settings) {
     if (!object(row) || !['catalog','logo','company'].includes(row.key) || keys.has(row.key) || !text(row.value)) return false;

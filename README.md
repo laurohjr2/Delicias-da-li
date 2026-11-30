@@ -71,3 +71,5 @@ Em **Configurações → Backup e restauração**, use **Baixar backup**. Guarde
 - Em **Kits e produtos → Cardápio compartilhável**, gere um PDF com a logo e os produtos ativos agrupados por categoria. A foto de cada item pode ser cadastrada na edição do produto. Salve o PDF pelo diálogo de impressão e compartilhe o arquivo.
 
 Administradores podem usar **Excluir pedido** na lista, na edição ou na ficha. A confirmação retira o pedido e seus pagamentos do histórico, da agenda, da lista de compras e dos totais. O registro de exclusão permanece no backup administrativo.
+
+Em **Kits e produtos**, administradores podem confirmar a exclusão de um item. Ele sai do catálogo e do cardápio, mantendo o histórico e as receitas dos itens já usados em pedidos.

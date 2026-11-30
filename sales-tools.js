@@ -12,7 +12,7 @@ export function shoppingData(list, reference) {
   const from = addDays(date,-((day + 6) % 7));
   const to = addDays(from,6);
   const orders = list('pedidos').filter(order => shoppingStatuses.includes(order.status) && within(order.date,from,to));
-  const products = new Map(list('catalogo').map(product => [product.id,product]));
+  const products = new Map([...list('catalogo'), ...list('catalogo_excluidos')].map(product => [product.id,product]));
   const totals = new Map();
   const missing = new Map();
   for (const order of orders) {

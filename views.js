@@ -44,6 +44,21 @@ function customers(list, loyalty, edit, record, company) {
   }).join('')}</div>` : blank('Nenhum cliente nesta lista', loyalty ? 'Marque a opção de fidelidade no cadastro do cliente.' : 'Cadastre um cliente para começar a registrar pedidos.')}</section>`;
 }
 
+function catalogDeleteLink(item) {
+  return `<a class="action danger" href="/catalogo?excluir=${item.id}">Excluir ${item.category === 'Kits' ? 'kit' : 'produto'}</a>`;
+}
+function confirmCatalogDeletion(item) {
+  if (!item) return blank('Item não encontrado','O kit ou produto pode já ter sido excluído.');
+  return `<section class="panel editor"><h2>Excluir ${item.category === 'Kits' ? 'kit' : 'produto'}?</h2>
+    <p><strong>${e(item.name)}</strong> · ${brl(item.price)}</p>
+    <p>O item sairá do catálogo, do cardápio e das opções de novos pedidos. Os pedidos e orçamentos que já usam o item serão preservados.</p>
+    <form class="links" method="post" action="/catalogo?excluir=${item.id}">
+      <input type="hidden" name="id" value="${item.id}">
+      <a class="button secondary" href="/catalogo">Voltar ao catálogo</a>
+      <button class="action danger" name="action" value="excluir">Confirmar exclusão</button>
+    </form></section>`;
+}
+
 function products(list, edit, record, url, user) {
   if (edit) return editor('catalogo', record.id ? 'Editar produto' : 'Novo produto ou kit', record.id,
     input('Nome','name',record.name,'required') + input('Categoria','category',record.category,'required list="categories"') +
@@ -54,7 +69,8 @@ function products(list, edit, record, url, user) {
       input(label + ' (R$)',key,record.costs ? decimal(record.costs[key]) : '','inputmode="decimal" placeholder="0,00"')).join('')}
     <small>Deixe todos em branco se ainda desconhece o custo.</small></fieldset>` +
     recipeFields(list('ingredientes'),record.recipe) +
-    `<fieldset class="wide"><legend>Foto para o cardápio</legend>${imagePicker('menuPhoto',record.menuPhoto,'Foto do produto','reference-image','Sem foto cadastrada.')}</fieldset>`);
+    `<fieldset class="wide"><legend>Foto para o cardápio</legend>${imagePicker('menuPhoto',record.menuPhoto,'Foto do produto','reference-image','Sem foto cadastrada.')}</fieldset>`) +
+    (record.id && user.role === 'admin' ? `<div class="access-panel">${catalogDeleteLink(record)}</div>` : '');
   const entries = list('catalogo');
   const params = url.searchParams;
   const category = params.get('categoria') || '';
@@ -74,7 +90,7 @@ function products(list, edit, record, url, user) {
     <div class="card-head"><span class="badge">${e(item.category)}</span><strong class="price">${brl(item.price)}</strong></div>
     <h3>${e(item.name)}</h3><p class="muted">${e(item.description)}</p>
     ${can(user,'finance') && item.costs ? `<small>Custo ${brl(productCost(item.costs))} · Margem unitária ${brl(item.price - productCost(item.costs))}</small>` : ''}
-    <div class="links">${can(user,'prices') ? editLink('catalogo', item.id) : ''}${item.active ? '' : badge('Inativo')}</div></article>`).join('')}</div>`
+    <div class="links">${can(user,'prices') ? editLink('catalogo', item.id) : ''}${user.role === 'admin' ? catalogDeleteLink(item) : ''}${item.active ? '' : badge('Inativo')}</div></article>`).join('')}</div>`
     : blank('Nenhum produto encontrado', 'Ajuste a pesquisa ou limpe os filtros.')}</section>`;
 }
 
@@ -132,7 +148,11 @@ function orderEditor(list, get, order, page, user, kitBuilder = false) {
   const rows = order.items?.length ? order.items : [{quantity:1}];
   const groupedOptions = item => {
     const groups = new Map();
-    for (const product of products.filter(p => p.active || p.id === item.productId)) {
+    const available = products.filter(p => p.active || p.id === item.productId);
+    if (item.productId && !products.some(product => product.id === item.productId) && item.name) {
+      available.push({ id:item.productId, name:item.name, price:item.price, category:'Itens excluídos do catálogo' });
+    }
+    for (const product of available) {
       const saved = order.items?.find(row => row.productId === product.id);
       const price = saved?.price ?? product.price;
       if (!groups.has(product.category)) groups.set(product.category,[]);
@@ -323,7 +343,7 @@ function settings(company, body) {
 
 export function render({page,user,first,url,error,body,list,get,company,alerts}) {
   const logo = company.logo;
-  const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>` : url.searchParams.has('excluido') ? '<p class="notice" role="status">Pedido excluído.</p>' : url.searchParams.has('salvo') ? '<p class="notice" role="status">Alterações salvas.</p>' : '';
+  const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>` : url.searchParams.has('excluido') ? (page === 'catalogo' ? '<p class="notice" role="status">Item excluído do catálogo.</p>' : '<p class="notice" role="status">Pedido excluído.</p>') : url.searchParams.has('salvo') ? '<p class="notice" role="status">Alterações salvas.</p>' : '';
   const loginPage = page === 'login';
   let content;
   if (loginPage) {
@@ -390,6 +410,7 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
         });
       }
     }
+    const deletingProduct = page === 'catalogo' && url.searchParams.has('excluir');
     const deletingOrder = page === 'pedidos' && url.searchParams.has('excluir');
     const orderToDelete = deletingOrder ? get('pedidos',Number(url.searchParams.get('excluir'))) : null;
     const proofId = page === 'pedidos' ? Number(url.searchParams.get('comprovante')) : 0;
@@ -401,7 +422,8 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     const descriptions = {agenda:'Acompanhe os pedidos de cada dia, a produção da semana e os atrasos.',orcamentos:'Prepare cotações e converta as aprovadas em pedidos.',dashboard:'Veja como as vendas e os recebimentos evoluem ao longo do mês.',relatorios:'Filtre pedidos, vendas e pagamentos para imprimir ou exportar.',pedidos:'Gerencie suas encomendas, retiradas e entregas.',clientes:'Mantenha os contatos e endereços à mão.',fidelidade:'Acompanhe os clientes cadastrados no programa.',catalogo:'Gerencie os itens e os preços do cardápio.',usuarios:'Controle quem pode acessar o sistema.',configuracoes:'Gerencie os dados da empresa, a logo e a chave Pix.'};
     const actions = {ingredientes:can(user,'prices') ? 'Novo ingrediente' : '',pedidos:'Novo pedido',orcamentos:'Novo orçamento',clientes:'Novo cliente',catalogo:can(user,'prices') ? 'Novo produto' : '',usuarios:'Novo usuário'};
     let section;
-    if (deletingOrder) section = confirmOrderDeletion(orderToDelete, orderToDelete && get('clientes',orderToDelete.customerId));
+    if (deletingProduct) section = confirmCatalogDeletion(get('catalogo',Number(url.searchParams.get('excluir'))));
+    else if (deletingOrder) section = confirmOrderDeletion(orderToDelete, orderToDelete && get('clientes',orderToDelete.customerId));
     else if (proofId) section = proofPage(proofOrder,proofOrder && get('clientes',proofOrder.customerId),company,url.searchParams.has('alterar') || Boolean(error),error ? body : null);
     else if (report) section = receipt(list,get,url,company,user);
     else if (page === 'dashboard') section = dashboard(list,url);
@@ -414,6 +436,7 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     else if (page === 'pedidos') section = edit ? orderEditor(list,get,record,page,user) : orders(list,url,user);
     else if (page === 'orcamentos') section = edit ? orderEditor(list,get,record,page,user,url.searchParams.has('kit')) : quotes(list,get,user);
     else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record,company);
+    else if (page === 'catalogo' && editId && !record.id) section = blank('Item não encontrado','O kit ou produto pode já ter sido excluído.');
     else if (page === 'catalogo') section = products(list,edit,record,url,user);
     else if (page === 'usuarios') section = users(list,get,edit,record,user);
     else if (page === 'configuracoes') section = settings(company, error ? body : null) + backupPanel();
@@ -423,7 +446,7 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
       <div class="account"><span class="avatar">${e(user.name.slice(0,1).toUpperCase())}</span><div><strong>${e(user.name)}</strong><small>${user.role === 'admin' ? 'Administrador' : 'Operador'}</small></div>
       <form method="post" action="/sair"><button class="logout" title="Sair" aria-label="Sair">↗</button></form></div></aside>
       <main class="workspace"><header class="page-head"><div><h1>${labels[page] || utilityTitle[page] || 'Delícias da Li'}</h1><p>${descriptions[page] || ''}</p></div>
-      ${!edit && !report && !proofId && !deletingOrder && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
+      ${!edit && !report && !proofId && !deletingOrder && !deletingProduct && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
       ${report || proofId || deletingOrder ? '<a class="button secondary" href="/pedidos">Voltar aos pedidos</a>' : ''}</header>${notice}${section || ''}</main></div>`;
   }
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
