@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { catalog } from './catalog.js';
 import { render, statuses } from './views.js';
-import { businessDate, isDate, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
+import { businessDate, completionDate, isDate, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
 
 const directory = process.env.DATA_DIR || 'data';
 mkdirSync(directory, { recursive: true });
@@ -59,13 +59,13 @@ function login(res, user) {
   db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(token, user.id, Date.now() + 43200000);
   res.setHeader('Set-Cookie', `session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`);
 }
-async function form(req) {
+async function form(req, limit = 1500000) {
   must(req.headers['content-type']?.startsWith('application/x-www-form-urlencoded'), 'Formato inválido.');
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    must(size <= 1500000, 'Arquivo ou formulário muito grande.');
+    must(size <= limit, 'Arquivo ou formulário muito grande.');
     chunks.push(chunk);
   }
   return new URLSearchParams(Buffer.concat(chunks).toString());
@@ -161,10 +161,13 @@ function writeRecord(page, body, user) {
     const paid = payments.reduce((sum, payment) => sum + payment.amount, deposit);
     const total = subtotal + extra + fee - discount;
     must(total >= 0 && paid <= total, 'O desconto e os pagamentos precisam respeitar o total do pedido.');
+    const today = businessDate();
+    const completedDate = status !== 'Concluído' ? null
+      : existing?.status === 'Concluído' ? completionDate(existing) : today;
     value = { customerId: customer.id, ...dates, address: method === 'Entrega' ? address : '', method, status, items,
       theme: str('theme'), slices: str('slices'), colors: str('colors'), dedication: str('dedication'),
       filling: str('filling'), notes: str('notes'), extra, fee, deposit, discount, subtotal, total, expectedPayment, payments,
-      createdDate: existing ? (existing.createdDate || existing.date) : businessDate() };
+      completedDate, createdDate: existing ? (existing.createdDate || existing.date) : today };
   }
   if (page !== 'pedidos') must(value.name, 'Informe o nome.');
   save(page, value, id);
@@ -181,19 +184,26 @@ function setUserActivity(body, user) {
 function companySettings() {
   return { logo: getSetting('logo') || '', ...JSON.parse(getSetting('company') || '{}') };
 }
+function imageField(body, name, label) {
+  const image = body.get(name) || '';
+  if (!image) return '';
+  const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image);
+  must(match, `${label}: selecione uma imagem PNG, JPG ou WebP.`);
+  must(Buffer.byteLength(match[1], 'base64') <= 500000, `${label}: use uma imagem de até 500 KB.`);
+  return image;
+}
 function saveCompany(body) {
   const { str } = fields(body);
-  const logo = body.get('logo') || '';
-  must(!logo || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(logo), 'Envie uma imagem PNG, JPG ou WebP.');
-  must(logo.length <= 700000, 'A imagem deve ter até 500 KB.');
+  const logo = imageField(body, 'logo', 'Logo');
+  const pixQr = imageField(body, 'pixQr', 'QR Code Pix');
   const cnpj = str('cnpj', 24);
   must(!cnpj || /^(?:[A-Z0-9]{12}\d{2}|[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}\/[A-Z0-9]{4}-\d{2})$/i.test(cnpj), 'Informe um CNPJ com 14 caracteres, com ou sem pontuação.');
   const pixKey = str('pixKey', 150);
   const showPix = body.has('showPix');
-  must(!showPix || pixKey, 'Informe a chave Pix para exibi-la nas fichas.');
+  must(!showPix || pixKey || pixQr, 'Adicione o QR Code ou a chave Pix para exibir nas fichas.');
   setting('company', JSON.stringify({
     logo, cnpj: cnpj.toUpperCase(), legalName: str('legalName', 160), tradeName: str('tradeName', 120),
-    pixKey, pixHolder: str('pixHolder', 120), showPix
+    pixKey, pixQr, pixHolder: str('pixHolder', 120), showPix
   }));
 }
 
@@ -230,7 +240,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST') {
       const origin = req.headers.origin;
       must(!origin || new URL(origin).host === req.headers.host, 'Origem inválida.');
-      body = await form(req);
+      body = await form(req, page === 'configuracoes' ? 4100000 : undefined);
       user = currentUser();
       authorized = user?.active;
       if (page === 'login') {
@@ -269,7 +279,7 @@ const server = createServer(async (req, res) => {
     if (route === 'marca') return redirect('/configuracoes');
     if (page === 'relatorios' && url.searchParams.get('formato') === 'csv') {
       const data = reportData(list, url.searchParams);
-      if (data.error) return display(data.error, 400);
+      if (data.error) return display(undefined, 400);
       res.setHeader('Content-Disposition', `attachment; filename="delicias-${data.axis}.csv"`);
       return send('text/csv; charset=utf-8', reportCsv(data));
     }

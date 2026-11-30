@@ -1,7 +1,7 @@
 import { fillings } from './catalog.js';
 
 import { e, brl, decimal, dateBR, option, options, input, money, area, select, checkbox, blank, badge, maps, whatsapp, brand, editLink, statuses } from './ui.js';
-import { balance, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, businessDate } from './finance.js';
+import { balance, completionDate, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, businessDate } from './finance.js';
 import { dashboard, reports, orderFilters } from './commerce-views.js';
 
 export { statuses };
@@ -63,20 +63,26 @@ function products(list, edit, record, url) {
     : blank('Nenhum produto encontrado', 'Ajuste a pesquisa ou limpe os filtros.')}</section>`;
 }
 
-function users(list, edit, record, user) {
+function userActivity(account, user) {
+  if (!account.id) return '';
+  if (account.id === user.id) return '<small>Sua conta · somente outro administrador pode inativá-la.</small>';
+  return `<form method="post" action="/usuarios" ${account.active ? 'data-confirm="Inativar esta conta e encerrar suas sessões?"' : ''}>
+    <input type="hidden" name="id" value="${account.id}">
+    <button class="action ${account.active ? 'danger' : 'activate'}" name="action" value="${account.active ? 'inativar' : 'ativar'}">
+      ${account.active ? 'Inativar usuário' : 'Reativar usuário'}</button></form>`;
+}
+function users(list, get, edit, record, user) {
   if (edit) return editor('usuarios', record.id ? 'Editar usuário' : 'Novo usuário', record.id,
     input('Nome','name',record.name,'required') + input('E-mail','email',record.email,'type="email" required') +
     input(record.id ? 'Nova senha (opcional)' : 'Senha','password','','type="password" minlength="8" maxlength="128" autocomplete="new-password"' + (record.id ? '' : ' required')) +
     select('Perfil','role', option('operador','Operador',record.role) + option('admin','Administrador',record.role)) +
-    checkbox('Usuário ativo','active',record.active ?? true));
-  return `<section class="panel"><div class="panel-head"><h2>Contas de acesso</h2></div><div class="cards">${list('usuarios').map(item => `<article class="card"><div class="card-head">
+    checkbox('Usuário ativo','active',record.active ?? true)) +
+    (record.id ? `<section class="panel editor access-panel"><h2>Acesso ao sistema</h2>${userActivity(get('usuarios',record.id),user)}</section>` : '');
+  return `<section class="panel"><div class="panel-head"><div><h2>Contas de acesso</h2>
+    <p>Use Inativar usuário para suspender o acesso e encerrar as sessões da conta.</p></div></div><div class="cards">${list('usuarios').map(item => `<article class="card"><div class="card-head">
     <h3>${e(item.name)}</h3>${badge(item.active ? 'Ativo' : 'Inativo')}</div><p>${e(item.email)}</p>
     <p class="muted">${item.role === 'admin' ? 'Administrador' : 'Operador'}</p>
-    <div class="links">${editLink('usuarios',item.id)}
-    ${item.id !== user.id ? `<form method="post" action="/usuarios" ${item.active ? 'data-confirm="Inativar esta conta e encerrar suas sessões?"' : ''}>
-      <input type="hidden" name="id" value="${item.id}">
-      <button class="action ${item.active ? 'danger' : 'activate'}" name="action" value="${item.active ? 'inativar' : 'ativar'}">${item.active ? 'Inativar' : 'Reativar'}</button></form>` : ''}
-    </div></article>`).join('')}</div></section>`;
+    <div class="links">${editLink('usuarios',item.id)}${userActivity(item,user)}</div></article>`).join('')}</div></section>`;
 }
 
 function paymentEditor(order) {
@@ -149,8 +155,10 @@ function receipt(list, get, url, company) {
     <h3>Resumo financeiro</h3><p>Itens ${sum('subtotal')} · Acréscimos ${sum('extra')} · Entregas ${sum('fee')} · Descontos ${sum('discount')}</p>
     <p>Total ${sum('total')} · Recebido ${brl(orders.reduce((sum,o) => sum+received(o),0))} ·
     <strong>Restante ${brl(orders.reduce((sum,o) => sum+balance(o),0))}</strong></p>
-    ${company.showPix && company.pixKey ? `<div class="pix-info"><h3>Pagamento via Pix</h3><p><strong>Chave:</strong> ${e(company.pixKey)}</p>
-      ${company.pixHolder ? `<p>Titular: ${e(company.pixHolder)}</p>` : ''}</div>` : ''}</div></section>`;
+    ${company.showPix && (company.pixQr || company.pixKey) ? `<div class="pix-info">
+      ${company.pixQr ? `<img class="pix-qr" src="${e(company.pixQr)}" alt="QR Code para pagamento via Pix">` : ''}
+      <div><h3>Pagamento via Pix</h3>${company.pixKey ? `<p><strong>Chave:</strong> ${e(company.pixKey)}</p>` : ''}
+      ${company.pixHolder ? `<p>Titular: ${e(company.pixHolder)}</p>` : ''}</div></div>` : ''}</div></section>`;
 }
 function orders(list, url) {
   const all = list('pedidos');
@@ -158,29 +166,49 @@ function orders(list, url) {
   const closed = url.searchParams.get('historico') === '1';
   const params = url.searchParams;
   const filtered = ['busca','status','modalidade','de','ate'].some(key => params.get(key));
+  const month = businessDate().slice(0, 7);
+  const historyDate = order => order.status === 'Concluído' ? completionDate(order) : order.date;
+  const completed = all.filter(order => order.status === 'Concluído' && completionDate(order).startsWith(month + '-')).length;
+  const historicalSearch = searchKey(params.get('busca')) || params.get('de') || params.get('ate');
+  const historyUrl = '/pedidos?historico=1';
   const customers = new Map(list('clientes').map(customer => [customer.id, customer]));
   const shown = all.filter(order => closed === ['Concluído','Cancelado'].includes(order.status)
-    && matchesOrder(order, customers.get(order.customerId), params) && within(order.date, params.get('de'), params.get('ate')))
-    .sort((a,b) => (a.date + a.start).localeCompare(b.date + b.start));
+    && (!closed || historicalSearch || historyDate(order).startsWith(month + '-'))
+    && matchesOrder(order, customers.get(order.customerId), params)
+    && within(closed ? historyDate(order) : order.date, params.get('de'), params.get('ate')))
+    .sort((a,b) => closed ? historyDate(b).localeCompare(historyDate(a)) : (a.date + a.start).localeCompare(b.date + b.start));
   const metrics = [
     ['▤','Em andamento',open.length,'pink'],
     ['◷','Em produção',open.filter(o => o.status === 'Em produção').length,'peach'],
     ['↗','Saiu para entrega',open.filter(o => o.status === 'Saiu para entrega').length,'mint'],
+    ['✓','Concluídos no mês',completed,'mint',historyUrl + '&status=' + encodeURIComponent('Concluído')],
     ['R$','Total em aberto',brl(open.reduce((sum,o) => sum+balance(o),0)),'soft']
   ];
-  return `<div class="metrics">${metrics.map(([icon,label,value,color]) => `<article class="metric"><span class="metric-icon ${color}">${icon}</span><span>${label}</span><strong>${value}</strong></article>`).join('')}</div>
-    <section class="panel"><div class="panel-head"><div><h2>Fila de pedidos</h2><p class="muted">Acompanhe a produção e as entregas.</p></div>
+  return `<div class="metrics order-metrics">${metrics.map(([icon,label,value,color,href]) => {
+    const content = `<span class="metric-icon ${color}" aria-hidden="true">${icon}</span><span>${label}</span><strong>${value}</strong>`;
+    return href ? `<a class="metric metric-link" href="${e(href)}">${content}<small>Ver pedidos</small></a>` : `<article class="metric">${content}</article>`;
+  }).join('')}</div>
+    <section class="panel"><div class="panel-head"><div><h2>Fila de pedidos</h2><p class="muted">${closed ? 'O histórico abre no mês atual. Para consultar meses anteriores, pesquise por cliente, pedido ou produto, ou selecione um período.' : 'Acompanhe a produção e as entregas.'}</p></div>
     </div>
-    <div class="tabs"><a class="${closed ? '' : 'selected'}" href="/pedidos">Em andamento <span>${open.length}</span></a><a class="${closed ? 'selected' : ''}" href="/pedidos?historico=1">Histórico <span>${all.length-open.length}</span></a></div>
+    <div class="tabs"><a class="${closed ? '' : 'selected'}" href="/pedidos">Em andamento <span>${open.length}</span></a><a class="${closed ? 'selected' : ''}" href="/pedidos?historico=1">Histórico</a></div>
     ${orderFilters(params, 'pedidos')}
     ${shown.length ? `<div class="table-scroll"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Data e horário</th><th>Status</th><th>Total</th><th>Ações</th></tr></thead><tbody>
     ${shown.map(o => { const c = customers.get(o.customerId); return `<tr><td><strong>#${o.id}</strong><div class="muted">${e(o.items.map(i => i.name).join(', '))}</div></td>
     <td><strong>${e(c?.name)}</strong><div class="links">${c ? whatsapp(c.phone) : ''} ${o.address ? maps(o.address) : ''}</div></td>
     <td>${dateBR(o.date)} · ${e(o.start)}${o.end ? '–' + e(o.end) : ''}<div class="muted">${e(o.method)}</div></td>
-    <td>${badge(o.status)}</td><td><strong>${brl(o.total)}</strong><small>Saldo ${brl(balance(o))}</small></td><td><div class="links order-actions">${editLink('pedidos', o.id)}
+    <td>${badge(o.status)}${o.status === 'Concluído' ? `<small>${o.completedDate ? 'Em ' + dateBR(o.completedDate) : 'Ref. ' + dateBR(o.date)}</small>` : ''}</td><td><strong>${brl(o.total)}</strong><small>Saldo ${brl(balance(o))}</small></td><td><div class="links order-actions">${editLink('pedidos', o.id)}
     <a class="action" href="/pedidos?ficha=${o.id}"><span aria-hidden="true">▤</span> Ficha</a>
     <a class="action" href="/pedidos?cliente=${o.customerId}"><span aria-hidden="true">▥</span> Consolidado</a></div></td></tr>`; }).join('')}</tbody></table></div>`
-    : blank(filtered ? 'Nenhum resultado encontrado' : closed ? 'Histórico vazio' : 'Nenhum pedido em andamento', filtered ? 'Ajuste os filtros ou tente outro termo.' : closed ? 'Pedidos concluídos e cancelados aparecem aqui.' : 'Use o botão Novo pedido para registrar uma encomenda.')}</section>`;
+    : blank(filtered ? 'Nenhum resultado encontrado' : closed ? 'Histórico vazio' : 'Nenhum pedido em andamento', filtered ? 'Ajuste os filtros ou tente outro termo.' : closed ? 'Nenhum pedido encerrado neste mês. Use os filtros para buscar outros períodos.' : 'Use o botão Novo pedido para registrar uma encomenda.')}</section>`;
+}
+
+function imagePicker(name, image, label, cssClass, empty) {
+  return `<div class="image-picker wide" data-image-picker data-image-class="${cssClass}" data-image-label="${label}" data-image-empty="${empty}">
+    <div class="image-preview" data-image-preview>${image ? `<img class="${cssClass}" src="${e(image)}" alt="${label}">` : `<p class="muted">${empty}</p>`}</div>
+    <label>${label} (PNG, JPG ou WebP, até 500 KB)<input type="file" accept="image/png,image/jpeg,image/webp"></label>
+    <input type="hidden" name="${name}" value="${e(image)}">
+    <button type="button" class="secondary" data-image-remove>Remover imagem</button>
+  </div>`;
 }
 
 function settings(company, body) {
@@ -191,13 +219,12 @@ function settings(company, body) {
     input('Razão social','legalName',values.legalName,'maxlength="160"') +
     input('CNPJ','cnpj',values.cnpj,'placeholder="00.000.000/0000-00" maxlength="24"') +
     `<fieldset class="wide form-section"><legend>Pix nas fichas</legend>
-      ${input('Chave Pix','pixKey',values.pixKey,'maxlength="150" autocomplete="off"')}
+      ${imagePicker('pixQr', company.pixQr, 'QR Code Pix', 'pix-qr', 'Nenhum QR Code cadastrado.')}
+      ${input('Chave Pix (opcional)','pixKey',values.pixKey,'maxlength="150" autocomplete="off"')}
       ${input('Titular da chave','pixHolder',values.pixHolder,'maxlength="120"')}
-      ${checkbox('Exibir a chave Pix na ficha individual e no consolidado', 'showPix', body ? body.has('showPix') : company.showPix)}</fieldset>
+      ${checkbox('Exibir o Pix na ficha individual e no consolidado', 'showPix', body ? body.has('showPix') : company.showPix)}</fieldset>
       <fieldset class="wide form-section"><legend>Logo do sistema</legend>
-      <div class="logo-preview">${brand(company.logo)}</div>
-      <label>Selecionar imagem (PNG, JPG ou WebP, até 500 KB)<input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp"></label>
-      <input id="logo-data" type="hidden" name="logo" value="${e(company.logo)}"><button type="button" class="secondary" id="remove-logo">Remover logo</button></fieldset>`, '/');
+      ${imagePicker('logo', company.logo, 'Logo', 'brand-logo', 'Nenhuma logo cadastrada.')}</fieldset>`, '/');
 }
 
 export function render({page,user,first,url,error,body,list,get,company}) {
@@ -265,7 +292,7 @@ export function render({page,user,first,url,error,body,list,get,company}) {
     else if (page === 'pedidos') section = edit ? orderEditor(list,record) : orders(list,url);
     else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record);
     else if (page === 'catalogo') section = products(list,edit,record,url);
-    else if (page === 'usuarios') section = users(list,edit,record,user);
+    else if (page === 'usuarios') section = users(list,get,edit,record,user);
     else if (page === 'configuracoes') section = settings(company, error ? body : null);
     content = `<div class="layout"><aside class="sidebar"><a href="/" class="brand">${brand(logo)}<span><strong>${e(company.tradeName || 'Delícias da Li')}</strong><small>Doces e salgados</small></span></a>
       <nav aria-label="Menu principal">${sections.map(key => `<a href="/${key}" ${page === key ? 'aria-current="page"' : ''}><span aria-hidden="true">${icons[key]}</span>${labels[key]}</a>`).join('')}</nav>

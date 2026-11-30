@@ -39,11 +39,13 @@ if (items) {
   updateAddresses(false);
 }
 
-const file = document.querySelector('#logo-file');
-if (file) {
-  const data = document.querySelector('#logo-data');
-  const preview = document.querySelector('.logo-preview');
+for (const picker of document.querySelectorAll('[data-image-picker]')) {
+  const file = picker.querySelector('input[type=file]');
+  const data = picker.querySelector('input[type=hidden]');
+  const preview = picker.querySelector('[data-image-preview]');
+  const remove = picker.querySelector('[data-image-remove]');
   let pending;
+  remove.disabled = !data.value;
   file.addEventListener('change', () => {
     pending?.abort();
     file.setCustomValidity('');
@@ -54,28 +56,35 @@ if (file) {
       file.reportValidity();
       return;
     }
-    pending = new FileReader();
+    const reader = new FileReader();
+    pending = reader;
     file.setCustomValidity('Aguarde o carregamento da imagem.');
-    pending.addEventListener('load', () => {
+    reader.addEventListener('load', () => {
       const img = new Image();
-      img.className = 'brand-logo';
-      img.alt = 'Logo do Delícias da Li';
-      img.src = pending.result;
-      data.value = pending.result;
+      img.className = picker.dataset.imageClass;
+      img.alt = picker.dataset.imageLabel;
+      img.src = reader.result;
+      data.value = reader.result;
       preview.replaceChildren(img);
+      remove.disabled = false;
       file.setCustomValidity('');
     });
-    pending.readAsDataURL(image);
+    reader.addEventListener('error', () => {
+      file.setCustomValidity('Não foi possível ler a imagem. Selecione o arquivo novamente.');
+      file.reportValidity();
+    });
+    reader.readAsDataURL(image);
   });
-  document.querySelector('#remove-logo').addEventListener('click', () => {
+  remove.addEventListener('click', () => {
     pending?.abort();
     data.value = '';
     file.value = '';
     file.setCustomValidity('');
-    const initials = document.createElement('span');
-    initials.className = 'brand-logo monogram';
-    initials.textContent = 'Li';
-    preview.replaceChildren(initials);
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = picker.dataset.imageEmpty;
+    preview.replaceChildren(empty);
+    remove.disabled = true;
   });
 }
 document.querySelector('#print')?.addEventListener('click', () => window.print());

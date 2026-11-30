@@ -9,11 +9,13 @@ export function orderFilters(params, page) {
   const value = name => params.get(name) || '';
   const report = page === 'relatorios';
   const history = value('historico') === '1';
-  return `<form class="filters no-print" action="/${page}" method="get">
+  return `<form class="filters no-print" action="/${page}${report ? '#resultado' : ''}" method="get">
     ${history && !report ? '<input type="hidden" name="historico" value="1">' : ''}
+    ${report ? '<input type="hidden" name="gerado" value="1">' : ''}
     ${report ? select('Relatório', 'tipo', [
       option('vendas', 'Vendas por data do pedido', value('tipo') || 'vendas'),
       option('agenda', 'Pedidos por data agendada', value('tipo')),
+      option('concluidos', 'Pedidos por data de conclusão', value('tipo')),
       option('recebimentos', 'Recebimentos por data do pagamento', value('tipo'))
     ].join('')) : ''}
     ${input('Procurar', 'busca', value('busca'), 'type="search" placeholder="Cliente, pedido ou produto"')}
@@ -67,30 +69,36 @@ export function reports(list, url, company) {
   const data = reportData(list, url.searchParams);
   const totals = reportTotals(data);
   const cash = data.axis === 'recebimentos';
-  const titles = { vendas:'Vendas por data do pedido', agenda:'Pedidos por data agendada', recebimentos:'Recebimentos por data do pagamento' };
+  const titles = { concluidos:'Pedidos por data de conclusão', vendas:'Vendas por data do pedido', agenda:'Pedidos por data agendada', recebimentos:'Recebimentos por data do pagamento' };
   const params = new URLSearchParams(url.searchParams);
+  params.delete('gerado');
   params.set('formato','csv');
-  const range = [url.searchParams.get('de'), url.searchParams.get('ate')].map(value => value ? e(dateBR(value)) : 'Em aberto');
+  const from = url.searchParams.get('de');
+  const to = url.searchParams.get('ate');
+  const period = from && to ? `${dateBR(from)} a ${dateBR(to)}`
+    : from ? `Desde ${dateBR(from)}` : to ? `Até ${dateBR(to)}` : 'Todo o período';
   return `<section class="panel report-controls no-print"><div class="panel-head"><h2>Filtros do relatório</h2></div>
     ${orderFilters(url.searchParams,'relatorios')}</section>
-    ${data.error ? `<p class="notice error" role="alert">${e(data.error)}</p>` : ''}
-    <section class="panel report-result"><div class="panel-head"><div><h2>${titles[data.axis]}</h2>
+    <section class="panel report-result" id="resultado" aria-labelledby="report-title">
+    ${data.error ? `<p class="notice error report-message" role="alert">${e(data.error)}</p>` :
+      url.searchParams.has('gerado') ? `<p class="notice report-message no-print" role="status">Relatório gerado · ${data.entries.length} registro(s) encontrado(s).</p>` : ''}
+    <div class="panel-head"><div><h2 id="report-title">${titles[data.axis]}</h2>
     ${company.legalName || company.tradeName || company.cnpj ? `<p>${e(company.legalName || company.tradeName)}${company.cnpj ? ' · CNPJ ' + e(company.cnpj) : ''}</p>` : ''}
-    <p>Período: ${range.join(' a ')} · ${data.entries.length} registro(s)</p></div>
+    <p>Período: ${e(period)} · ${data.entries.length} registro(s)</p></div>
     ${data.entries.length ? `<div class="links no-print"><a class="button secondary" href="/relatorios?${e(params)}">↓ Baixar CSV</a><button type="button" class="secondary" id="print">Imprimir / PDF</button></div>` : ''}</div>
     <div class="report-totals">
     ${cash ? metric('↓','Total recebido',brl(totals.received),'mint') :
       metric('R$','Valor bruto',brl(totals.gross),'peach') + metric('R$','Faturamento líquido',brl(totals.net),'pink') +
       metric('↓','Recebido nos pedidos',brl(totals.received),'mint') + metric('◷','Saldo a receber',brl(totals.balance),'soft')}</div>
-    <p class="report-note muted">${cash ? 'Recebimentos de pedidos cancelados são indicados pelo status. Sinais antigos sem data aparecem apenas quando o período está em aberto.' : 'Os totais excluem pedidos cancelados. O filtro de pagamento considera a forma combinada ou recebida; os valores exibem o pedido inteiro.'}</p>
+    <p class="report-note muted">${data.axis === 'concluidos' ? 'Pedidos antigos sem data de conclusão usam a data agendada. ' : ''}${cash ? 'Recebimentos de pedidos cancelados são indicados pelo status. Sinais antigos sem data aparecem apenas quando o período está em aberto.' : 'Os totais excluem pedidos cancelados. O filtro de pagamento considera a forma combinada ou recebida; os valores exibem o pedido inteiro.'}</p>
     ${data.entries.length ? `<div class="table-scroll"><table><thead><tr><th>Data</th><th>Pedido / cliente</th><th>Status</th>
     ${cash ? '<th>Forma / tipo</th><th>Valor recebido</th>' : '<th>Produtos</th><th>Forma(s)</th><th>Total</th><th>Recebido</th><th>Saldo</th>'}</tr></thead><tbody>
-    ${data.entries.map(({order,customer,date,payment}) => `<tr><td>${dateBR(date)}</td><td><a class="text-link" href="/pedidos?ficha=${order.id}">#${order.id}</a><br>${e(customer?.name)}</td><td>${badge(order.status)}</td>
-    ${cash ? `<td>${e(payment.method)}<br><small>${e(payment.type)}</small></td><td><strong>${brl(payment.amount)}</strong></td>` :
+    ${data.entries.map(({order,customer,date,payment}) => `<tr><td class="report-date">${dateBR(date)}</td><td><a class="text-link" href="/pedidos?ficha=${order.id}">#${order.id}</a><br>${e(customer?.name)}</td><td>${badge(order.status)}</td>
+    ${cash ? `<td>${e(payment.method)}<br><small>${e(payment.type)}</small></td><td class="report-money"><strong>${brl(payment.amount)}</strong></td>` :
       `<td>${e(order.items.map(item => item.quantity + ' × ' + item.name).join(', '))}</td>
       <td>${order.expectedPayment ? `<small>Combinada: ${e(order.expectedPayment)}</small>` : ''}
       ${e([...new Set(orderPayments(order).map(item => item.method))].join(', ') || (order.expectedPayment ? '' : '—'))}</td>
-      <td>${brl(order.total)}${order.discount ? `<small>Bruto ${brl(gross(order))}</small>` : ''}</td>
-      <td>${brl(received(order))}</td><td>${brl(balance(order))}</td>`}</tr>`).join('')}</tbody></table></div>` :
-    blank('Nenhum registro encontrado','Experimente ajustar os filtros ou o período.')}</section>`;
+      <td class="report-money">${brl(order.total)}${order.discount ? `<small>Bruto ${brl(gross(order))}</small>` : ''}</td>
+      <td class="report-money">${brl(received(order))}</td><td class="report-money">${brl(balance(order))}</td>`}</tr>`).join('')}</tbody></table></div>` :
+    blank('Nenhum registro encontrado', cash ? 'Confira o período e se há pagamentos registrados nos pedidos.' : 'Experimente ajustar os filtros ou o período.')}</section>`;
 }

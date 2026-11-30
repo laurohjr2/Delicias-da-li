@@ -7,6 +7,7 @@ export function isDate(value) {
   const day = new Date(value + 'T00:00:00Z');
   return /^\d{4}-\d\d-\d\d$/.test(value) && Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }
+export const completionDate = order => order.completedDate || order.date;
 export const saleDate = order => order.createdDate || order.date;
 export const searchKey = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR').trim();
 export const gross = order => order.total + order.discount;
@@ -36,20 +37,21 @@ export function reportData(list, params) {
   const from = params.get('de') || '';
   const to = params.get('ate') || '';
   const method = params.get('pagamento') || '';
-  const axis = ['agenda', 'recebimentos'].includes(params.get('tipo')) ? params.get('tipo') : 'vendas';
+  const axis = ['agenda', 'recebimentos', 'concluidos'].includes(params.get('tipo')) ? params.get('tipo') : 'vendas';
   const error = (from && !isDate(from)) || (to && !isDate(to)) || (from && to && from > to)
     ? 'Informe um período válido. A data inicial deve vir antes da final.' : '';
   const candidates = error ? [] : list('pedidos').map(order => ({ order, customer: customers.get(order.customerId) }))
     .filter(({ order, customer }) => matchesOrder(order, customer, params));
   const entries = [];
   for (const { order, customer } of candidates) {
+    if (axis === 'concluidos' && order.status !== 'Concluído') continue;
     const payments = orderPayments(order).filter(payment => !method || payment.method === method);
     if (axis === 'recebimentos') {
       for (const payment of payments.filter(p => within(p.date, from, to))) {
         entries.push({ order, customer, date: payment.date, payment });
       }
     } else {
-      const date = axis === 'agenda' ? order.date : saleDate(order);
+      const date = axis === 'concluidos' ? completionDate(order) : axis === 'agenda' ? order.date : saleDate(order);
       if (within(date, from, to) && (!method || payments.length || order.expectedPayment === method)) entries.push({ order, customer, date });
     }
   }
@@ -76,7 +78,7 @@ export function reportCsv(data) {
   const reais = amount => (amount / 100).toFixed(2).replace('.', ',');
   const rows = data.axis === 'recebimentos'
     ? [['Data do pagamento','Pedido','Cliente','Status do pedido','Forma','Tipo','Valor (R$)']]
-    : [[data.axis === 'agenda' ? 'Data agendada' : 'Data do pedido','Pedido','Cliente','Produtos','Status','Modalidade',
+    : [[data.axis === 'concluidos' ? 'Data de conclusão (ou agendada em pedidos antigos)' : data.axis === 'agenda' ? 'Data agendada' : 'Data do pedido','Pedido','Cliente','Produtos','Status','Modalidade',
       'Forma combinada','Formas recebidas','Bruto (R$)','Desconto (R$)','Total (R$)','Recebido (R$)','Saldo (R$)']];
   for (const { order, customer, date, payment } of data.entries) {
     const base = [date, order.id, customer?.name];
