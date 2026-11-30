@@ -1,12 +1,14 @@
 import { fillings } from './catalog.js';
 
 import { e, brl, decimal, dateBR, option, options, input, money, area, select, checkbox, blank, badge, maps, whatsapp, brand, editLink, statuses } from './ui.js';
-import { balance, completionDate, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, businessDate } from './finance.js';
+import { balance, completionDate, costFields, hasFullCost, orderCost, productCost, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, businessDate } from './finance.js';
+import { agenda, backupPanel, orderMessages } from './operation-views.js';
+import { can, loyaltyBalance, permissionFields } from './operations.js';
 import { dashboard, reports, orderFilters } from './commerce-views.js';
 
 export { statuses };
-const labels = { dashboard:'Dashboard', pedidos:'Pedidos', clientes:'Clientes', fidelidade:'Fidelidade', catalogo:'Kits e produtos', relatorios:'Relatórios', usuarios:'Usuários', configuracoes:'Configurações' };
-const icons = { dashboard:'◈', pedidos:'▤', clientes:'♙', fidelidade:'♡', catalogo:'◇', relatorios:'▥', usuarios:'♧', configuracoes:'⚙' };
+const labels = { dashboard:'Dashboard', agenda:'Agenda', pedidos:'Pedidos', orcamentos:'Orçamentos', clientes:'Clientes', fidelidade:'Fidelidade', catalogo:'Kits e produtos', relatorios:'Relatórios', usuarios:'Usuários', configuracoes:'Configurações' };
+const icons = { dashboard:'◈', agenda:'▦', pedidos:'▤', orcamentos:'≡', clientes:'♙', fidelidade:'♡', catalogo:'◇', relatorios:'▥', usuarios:'♧', configuracoes:'⚙' };
 
 function editor(page, title, id, contents, back = '/' + page) {
   return `<section class="panel editor"><h2>${title}</h2><form method="post" action="/${page}" class="form">
@@ -15,7 +17,7 @@ function editor(page, title, id, contents, back = '/' + page) {
   </form></section>`;
 }
 
-function customers(list, loyalty, edit, record) {
+function customers(list, loyalty, edit, record, company) {
   const entries = list('clientes').filter(item => !loyalty || item.loyalty);
   if (edit) return editor('clientes', record.id ? 'Editar cliente' : 'Novo cliente', record.id,
     input('Nome','name',record.name,'required maxlength="120"') +
@@ -23,24 +25,32 @@ function customers(list, loyalty, edit, record) {
     area('Endereços completos (um por linha)','addresses',record.addresses?.join('\n')) +
     area('Observações','notes',record.notes) + checkbox('Cliente fidelidade','loyalty',record.loyalty));
   const orders = list('pedidos').filter(item => item.status === 'Concluído');
+  const threshold = company.loyaltyThreshold || 5;
   return `<section class="panel"><div class="panel-head"><h2>${loyalty ? 'Clientes fidelidade' : 'Clientes cadastrados'}</h2><span class="count">${entries.length}</span></div>
   ${entries.length ? `<div class="cards">${entries.map(item => {
-    const completed = orders.filter(order => order.customerId === item.id);
+    const rewards = loyalty ? loyaltyBalance(item,orders,threshold) : null;
     return `<article class="card"><div class="card-head"><h3>${e(item.name)}</h3>${item.loyalty ? badge('Fidelidade') : ''}</div>
       <div class="muted">+${e(item.phone)}</div>
       ${item.addresses.map(address => `<p>${e(address)} · ${maps(address)}</p>`).join('')}
-      ${loyalty ? `<p>${completed.length} pedido(s) concluído(s) · ${brl(completed.reduce((sum, order) => sum + order.total, 0))}</p>` : ''}
+      ${rewards ? `<p>${rewards.completed} compra(s) concluída(s) · <strong>${rewards.available} benefício(s) disponível(is)</strong></p>
+      <small>Meta: 1 benefício a cada ${threshold} compras. O desconto, quando houver, é lançado no pedido.</small>
+      ${rewards.history.length ? `<details><summary>Histórico de resgates</summary><ul>${rewards.history.map(row => `<li>${dateBR(row.date)} · ${e(row.note)}</li>`).join('')}</ul></details>` : ''}
+      ${rewards.available ? `<form class="reward-form" method="post" action="/fidelidade"><input type="hidden" name="id" value="${item.id}">
+        ${input('Benefício utilizado','benefit','','required maxlength="160" placeholder="Ex.: 10% de desconto"')}<button class="secondary">Registrar resgate</button></form>` : ''}` : ''}
       ${item.notes ? `<p class="muted">${e(item.notes)}</p>` : ''}
       <div class="links">${whatsapp(item.phone)} ${editLink("clientes",item.id)}</div></article>`;
   }).join('')}</div>` : blank('Nenhum cliente nesta lista', loyalty ? 'Marque a opção de fidelidade no cadastro do cliente.' : 'Cadastre um cliente para começar a registrar pedidos.')}</section>`;
 }
 
-function products(list, edit, record, url) {
+function products(list, edit, record, url, user) {
   if (edit) return editor('catalogo', record.id ? 'Editar produto' : 'Novo produto ou kit', record.id,
     input('Nome','name',record.name,'required') + input('Categoria','category',record.category,'required list="categories"') +
     '<datalist id="categories"><option>Kits</option><option>Bolos</option><option>Doces</option><option>Salgados</option><option>Ornamentos</option></datalist>' +
     money('Preço unitário (R$)','price',record.price) + checkbox('Disponível para pedidos','active',record.active ?? true) +
-    area('Descrição e composição','description',record.description));
+    area('Descrição e composição','description',record.description) +
+    `<fieldset class="wide form-section"><legend>Custo unitário estimado</legend>${Object.entries(costFields).map(([key,label]) =>
+      input(label + ' (R$)',key,record.costs ? decimal(record.costs[key]) : '','inputmode="decimal" placeholder="0,00"')).join('')}
+    <small>Deixe todos em branco se ainda desconhece o custo.</small></fieldset>`);
   const entries = list('catalogo');
   const params = url.searchParams;
   const category = params.get('categoria') || '';
@@ -59,7 +69,8 @@ function products(list, edit, record, url) {
     ${shown.length ? `<div class="cards">${shown.map(item => `<article class="card">
     <div class="card-head"><span class="badge">${e(item.category)}</span><strong class="price">${brl(item.price)}</strong></div>
     <h3>${e(item.name)}</h3><p class="muted">${e(item.description)}</p>
-    <div class="links">${editLink('catalogo', item.id)}${item.active ? '' : badge('Inativo')}</div></article>`).join('')}</div>`
+    ${can(user,'finance') && item.costs ? `<small>Custo ${brl(productCost(item.costs))} · Margem unitária ${brl(item.price - productCost(item.costs))}</small>` : ''}
+    <div class="links">${can(user,'prices') ? editLink('catalogo', item.id) : ''}${item.active ? '' : badge('Inativo')}</div></article>`).join('')}</div>`
     : blank('Nenhum produto encontrado', 'Ajuste a pesquisa ou limpe os filtros.')}</section>`;
 }
 
@@ -76,7 +87,10 @@ function users(list, get, edit, record, user) {
     input('Nome','name',record.name,'required') + input('E-mail','email',record.email,'type="email" required') +
     input(record.id ? 'Nova senha (opcional)' : 'Senha','password','','type="password" minlength="8" maxlength="128" autocomplete="new-password"' + (record.id ? '' : ' required')) +
     select('Perfil','role', option('operador','Operador',record.role) + option('admin','Administrador',record.role)) +
-    checkbox('Usuário ativo','active',record.active ?? true)) +
+    checkbox('Usuário ativo','active',record.active ?? true) +
+    `<fieldset class="wide form-section"><legend>Permissões do operador</legend><input type="hidden" name="permissionsForm" value="1">
+      ${Object.entries(permissionFields).map(([key,label]) => checkbox(label,key,record.permissions?.[key] !== false)).join('')}
+      <small>Administradores têm acesso completo.</small></fieldset>`) +
     (record.id ? `<section class="panel editor access-panel"><h2>Acesso ao sistema</h2>${userActivity(get('usuarios',record.id),user)}</section>` : '');
   return `<section class="panel"><div class="panel-head"><div><h2>Contas de acesso</h2>
     <p>Use Inativar usuário para suspender o acesso e encerrar as sessões da conta.</p></div></div><div class="cards">${list('usuarios').map(item => `<article class="card"><div class="card-head">
@@ -104,7 +118,10 @@ function paymentEditor(order) {
   </fieldset>`;
 }
 
-function orderEditor(list, order) {
+function orderEditor(list, order, page, user) {
+  const quote = page === 'orcamentos';
+  if (quote && order.status === 'Convertido') return `<section class="panel editor"><h2>Orçamento convertido</h2>
+    <a class="button" href="/pedidos?ficha=${order.orderId}">Ver pedido #${order.orderId}</a></section>`;
   const clients = list('clientes');
   if (!clients.length) return `<section class="panel editor"><h2>Novo pedido</h2><p>Cadastre o cliente antes de criar o pedido.</p><a class="button" href="/clientes?novo=1">Cadastrar cliente</a></section>`;
   const products = list('catalogo');
@@ -113,9 +130,10 @@ function orderEditor(list, order) {
     ${select('Produto','product',option('','Selecione um produto',item.productId) + products.filter(p => p.active || p.id === item.productId).map(p => option(p.id,`${p.id === item.productId ? item.name : p.name} · ${brl(p.id === item.productId ? item.price : p.price)}`,item.productId)).join(''))}
     ${input('Qtd.','quantity',item.quantity,'type="number" min="1" max="999" required')}
     <button type="button" class="secondary remove-item" aria-label="Remover item">×</button></div>`;
-  return editor('pedidos',order.id ? 'Editar pedido' : 'Novo pedido',order.id,
+  const title = quote ? (order.id ? 'Editar orçamento' : 'Novo orçamento') : (order.id ? 'Editar pedido' : 'Novo pedido');
+  return editor(page,title,order.id,
     select('Cliente','customerId',option('','Selecione um cliente',order.customerId) + clients.map(c => option(c.id,c.name,order.customerId)).join('')) +
-    select('Status','status',statuses.map(s => option(s,s,order.status)).join('')) +
+    select('Status','status',(quote ? ['Rascunho','Enviado','Recusado'] : statuses).map(s => option(s,s,order.status)).join('')) +
     select('Modalidade','method',['Entrega','Retirada'].map(s => option(s,s,order.method)).join('')) +
     `<label>Endereço da entrega<input name="address" list="address-list" value="${e(order.address)}"></label>
       <datalist id="address-list"></datalist><div id="client-addresses" hidden>${clients.map(c => `<span data-client="${c.id}">${e(JSON.stringify(c.addresses))}</span>`).join('')}</div>` +
@@ -129,8 +147,30 @@ function orderEditor(list, order) {
     money('Acréscimos (R$)','extra',order.extra) + money('Taxa de entrega (R$)','fee',order.fee) +
     money('Desconto (R$)','discount',order.discount) +
     select('Forma de pagamento combinada','expectedPayment',options(paymentMethods,order.expectedPayment,'A definir')) +
-    paymentEditor(order));
+    `<fieldset class="wide form-section"><legend>Referências e aprovação do tema</legend>
+      ${select('Aprovação pelo cliente','approval',['Pendente','Aprovada','Solicitar ajustes'].map(value => option(value,value,order.approval)).join(''))}
+      ${order.approvalDate ? `<small>Aprovação registrada em ${dateBR(order.approvalDate)}.</small>` : ''}
+      ${imagePicker('reference',order.reference,'Foto de referência 1','reference-image','Sem imagem.')}
+      ${imagePicker('reference2',order.reference2,'Foto de referência 2','reference-image','Sem imagem.')}</fieldset>` +
+    (can(user,'finance') ? input('Custo da entrega (R$)','deliveryCost',order.deliveryCost == null ? '' : decimal(order.deliveryCost),'inputmode="decimal" placeholder="Informe o custo real"') : '') +
+    (!quote && can(user,'payments') ? paymentEditor(order) : ''));
 }
+function quotes(list, get) {
+  const entries = list('orcamentos').reverse();
+  return `<section class="panel"><div class="panel-head"><div><h2>Orçamentos</h2>
+    <p>Envie ao cliente. Após a aprovação, converta em pedido com os preços e itens cotados.</p></div></div>
+    ${entries.length ? `<div class="cards">${entries.map(quote => {
+      const client = get('clientes',quote.customerId);
+      return `<article class="card"><div class="card-head"><h3>#${quote.id} · ${e(client?.name)}</h3>${badge(quote.status)}</div>
+        <p>${dateBR(quote.date)} às ${e(quote.start)} · ${brl(quote.total)}</p>
+        <p>${e(quote.items.map(item => item.quantity + ' × ' + item.name).join(' · '))}</p>
+        <div class="links">${quote.status === 'Convertido' ? `<a class="action" href="/pedidos?ficha=${quote.orderId}">Pedido #${quote.orderId}</a>` :
+          editLink('orcamentos',quote.id) + orderMessages(quote,client,true)}
+        ${['Rascunho','Enviado'].includes(quote.status) ? `<form action="/orcamentos" method="post" data-confirm="Converter o orçamento aprovado em pedido?">
+          <input type="hidden" name="id" value="${quote.id}"><button class="action activate" name="action" value="converter">Converter em pedido</button></form>` : ''}</div></article>`;
+    }).join('')}</div>` : blank('Nenhum orçamento cadastrado','Use Novo orçamento para preparar uma cotação.')}</section>`;
+}
+
 function receipt(list, get, url, company) {
   const client = get('clientes', Number(url.searchParams.get('cliente')));
   const id = Number(url.searchParams.get('ficha'));
@@ -139,7 +179,7 @@ function receipt(list, get, url, company) {
   if (!orders.length) return blank('Nenhum pedido encontrado','Volte à lista e selecione um pedido.');
   const sum = key => brl(orders.reduce((total,o) => total + (o[key] || 0),0));
   return `<section class="panel receipt"><div class="panel-head">${brand(company.logo)}<div><h2>${id ? 'Ficha de pedido' : 'Pedido consolidado'}</h2><p>${e(company.tradeName || 'Delícias da Li')}</p></div>
-    <button type="button" class="secondary print" id="print">Imprimir / PDF</button></div><div class="receipt-body">
+    <div class="links no-print print">${id ? orderMessages(orders[0],customer) : ''}<button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div><div class="receipt-body">
     ${company.legalName || company.cnpj ? `<p class="muted">${e(company.legalName)}${company.cnpj ? ' · CNPJ ' + e(company.cnpj) : ''}</p>` : ''}
     <h3>Cliente · ${e(customer?.name)} · +${e(customer?.phone)}</h3>
     ${orders.map(o => `<article class="receipt-order"><h3>Pedido #${o.id} · ${dateBR(o.date)} às ${e(o.start)}${o.end ? ' até ' + e(o.end) : ''}</h3>
@@ -160,7 +200,7 @@ function receipt(list, get, url, company) {
       <div><h3>Pagamento via Pix</h3>${company.pixKey ? `<p><strong>Chave:</strong> ${e(company.pixKey)}</p>` : ''}
       ${company.pixHolder ? `<p>Titular: ${e(company.pixHolder)}</p>` : ''}</div></div>` : ''}</div></section>`;
 }
-function orders(list, url) {
+function orders(list, url, user) {
   const all = list('pedidos');
   const open = all.filter(o => !['Concluído','Cancelado'].includes(o.status));
   const closed = url.searchParams.get('historico') === '1';
@@ -198,7 +238,9 @@ function orders(list, url) {
     <td>${dateBR(o.date)} · ${e(o.start)}${o.end ? '–' + e(o.end) : ''}<div class="muted">${e(o.method)}</div></td>
     <td>${badge(o.status)}${o.status === 'Concluído' ? `<small>${o.completedDate ? 'Em ' + dateBR(o.completedDate) : 'Ref. ' + dateBR(o.date)}</small>` : ''}</td><td><strong>${brl(o.total)}</strong><small>Saldo ${brl(balance(o))}</small></td><td><div class="links order-actions">${editLink('pedidos', o.id)}
     <a class="action" href="/pedidos?ficha=${o.id}"><span aria-hidden="true">▤</span> Ficha</a>
-    <a class="action" href="/pedidos?cliente=${o.customerId}"><span aria-hidden="true">▥</span> Consolidado</a></div></td></tr>`; }).join('')}</tbody></table></div>`
+    <a class="action" href="/pedidos?cliente=${o.customerId}"><span aria-hidden="true">▥</span> Consolidado</a>
+    ${orderMessages(o,c)}
+    ${can(user,'finance') && hasFullCost(o) ? `<small>Margem estimada ${brl(o.total - orderCost(o))}</small>` : ''}</div></td></tr>`; }).join('')}</tbody></table></div>`
     : blank(filtered ? 'Nenhum resultado encontrado' : closed ? 'Histórico vazio' : 'Nenhum pedido em andamento', filtered ? 'Ajuste os filtros ou tente outro termo.' : closed ? 'Nenhum pedido encerrado neste mês. Use os filtros para buscar outros períodos.' : 'Use o botão Novo pedido para registrar uma encomenda.')}</section>`;
 }
 
@@ -218,6 +260,7 @@ function settings(company, body) {
     input('Nome fantasia','tradeName',values.tradeName,'maxlength="120"') +
     input('Razão social','legalName',values.legalName,'maxlength="160"') +
     input('CNPJ','cnpj',values.cnpj,'placeholder="00.000.000/0000-00" maxlength="24"') +
+    input('Compras por benefício de fidelidade','loyaltyThreshold',body?.get('loyaltyThreshold') || company.loyaltyThreshold || 5,'type="number" min="1" max="99" required') +
     `<fieldset class="wide form-section"><legend>Pix nas fichas</legend>
       ${imagePicker('pixQr', company.pixQr, 'QR Code Pix', 'pix-qr', 'Nenhum QR Code cadastrado.')}
       ${input('Chave Pix (opcional)','pixKey',values.pixKey,'maxlength="150" autocomplete="off"')}
@@ -227,7 +270,7 @@ function settings(company, body) {
       ${imagePicker('logo', company.logo, 'Logo', 'brand-logo', 'Nenhuma logo cadastrada.')}</fieldset>`, '/');
 }
 
-export function render({page,user,first,url,error,body,list,get,company}) {
+export function render({page,user,first,url,error,body,list,get,company,alerts}) {
   const logo = company.logo;
   const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>` : url.searchParams.has('salvo') ? '<p class="notice" role="status">Alterações salvas.</p>' : '';
   const loginPage = page === 'login';
@@ -235,7 +278,7 @@ export function render({page,user,first,url,error,body,list,get,company}) {
   if (loginPage) {
     content = `<main class="login"><section class="panel"><div class="login-brand">${brand(logo)}<strong>Delícias da Li</strong></div>
       <h1>${first ? 'Crie sua conta administradora' : 'Entre no sistema'}</h1>
-      ${notice}${url.searchParams.has('created') ? '<p class="notice">Conta criada. Entre com seu e-mail e senha.</p>' : ''}
+      ${notice}${url.searchParams.has('backup') ? '<p class="notice" role="status">Backup restaurado. Entre com uma conta que estava no backup.</p>' : ''}${url.searchParams.has('created') ? '<p class="notice">Conta criada. Entre com seu e-mail e senha.</p>' : ''}
       <form method="post" action="/login" class="form">
       ${first ? input('Seu nome','name',body?.get('name'),'required autocomplete="name"') : ''}
       ${input('E-mail','email',body?.get('email'),'required type="email" autocomplete="username"')}
@@ -243,15 +286,16 @@ export function render({page,user,first,url,error,body,list,get,company}) {
       <button>${first ? 'Criar conta' : 'Entrar'}</button></form></section></main>`;
   } else {
     const editId = Number(url.searchParams.get('editar') || body?.get('id'));
-    const edit = ['clientes','pedidos','catalogo','usuarios'].includes(page) && !body?.has('action')
+    const edit = ['clientes','pedidos','catalogo','usuarios','orcamentos'].includes(page) && !body?.has('action')
       && (url.searchParams.has('novo') || Boolean(editId) || Boolean(error && body));
     const record = (editId && get(page,editId)) || {};
     if (error && body && edit) {
+      const orderFields = ['customerId','status','method','address','date','start','end','theme','slices','colors','dedication','filling','notes','expectedPayment','approval'];
       const editableFields = {
         clientes: ['name','phone','notes'],
         catalogo: ['name','category','description'],
         usuarios: ['name','email','role'],
-        pedidos: ['customerId','status','method','address','date','start','end','theme','slices','colors','dedication','filling','notes','expectedPayment']
+        pedidos: orderFields, orcamentos: orderFields
       };
       for (const key of editableFields[page]) record[key] = body.get(key) || '';
       if (page === 'clientes') {
@@ -260,11 +304,18 @@ export function render({page,user,first,url,error,body,list,get,company}) {
       }
       if (['catalogo','usuarios'].includes(page)) record.active = body.has('active');
       for (const key of ['price','fee','extra','discount']) {
-        if (page === 'catalogo' && key === 'price' || page === 'pedidos' && key !== 'price') {
+        if (page === 'catalogo' && key === 'price' || ['pedidos','orcamentos'].includes(page) && key !== 'price') {
           record[key] = Math.round(Number((body.get(key) || '').replace(',','.')) * 100);
         }
       }
-      if (page === 'pedidos') {
+      if (page === 'catalogo') {
+        record.costs = Object.fromEntries(Object.keys(costFields).map(key => [key,Math.round(Number((body.get(key) || '').replace(',','.')) * 100)]));
+      }
+      if (page === 'usuarios' && body.has('permissionsForm')) {
+        record.permissions = Object.fromEntries(Object.keys(permissionFields).map(key => [key,body.has(key)]));
+      }
+      if (['pedidos','orcamentos'].includes(page)) {
+        if (body.has('deliveryCost')) record.deliveryCost = body.get('deliveryCost') ? Math.round(Number(body.get('deliveryCost').replace(',','.')) * 100) : null;
         const methods = body.getAll('paymentMethod');
         const types = body.getAll('paymentType');
         const amounts = body.getAll('paymentAmount');
@@ -282,20 +333,23 @@ export function render({page,user,first,url,error,body,list,get,company}) {
       }
     }
     const report = page === 'pedidos' && (url.searchParams.has('ficha') || url.searchParams.has('cliente'));
-    const sections = Object.keys(labels).filter(key => user.role === 'admin' || !['usuarios','configuracoes'].includes(key));
-    const descriptions = {dashboard:'Veja como as vendas e os recebimentos evoluem ao longo do mês.',relatorios:'Filtre pedidos, vendas e pagamentos para imprimir ou exportar.',pedidos:'Gerencie suas encomendas, retiradas e entregas.',clientes:'Mantenha os contatos e endereços à mão.',fidelidade:'Acompanhe os clientes cadastrados no programa.',catalogo:'Gerencie os itens e os preços do cardápio.',usuarios:'Controle quem pode acessar o sistema.',configuracoes:'Gerencie os dados da empresa, a logo e a chave Pix.'};
-    const actions = {pedidos:'Novo pedido',clientes:'Novo cliente',catalogo:'Novo produto',usuarios:'Novo usuário'};
+    const sections = Object.keys(labels).filter(key => (user.role === 'admin' || !['usuarios','configuracoes'].includes(key))
+      && (can(user,'finance') || !['dashboard','relatorios'].includes(key)));
+    const descriptions = {agenda:'Acompanhe os pedidos de cada dia, a produção da semana e os atrasos.',orcamentos:'Prepare cotações e converta as aprovadas em pedidos.',dashboard:'Veja como as vendas e os recebimentos evoluem ao longo do mês.',relatorios:'Filtre pedidos, vendas e pagamentos para imprimir ou exportar.',pedidos:'Gerencie suas encomendas, retiradas e entregas.',clientes:'Mantenha os contatos e endereços à mão.',fidelidade:'Acompanhe os clientes cadastrados no programa.',catalogo:'Gerencie os itens e os preços do cardápio.',usuarios:'Controle quem pode acessar o sistema.',configuracoes:'Gerencie os dados da empresa, a logo e a chave Pix.'};
+    const actions = {pedidos:'Novo pedido',orcamentos:'Novo orçamento',clientes:'Novo cliente',catalogo:can(user,'prices') ? 'Novo produto' : '',usuarios:'Novo usuário'};
     let section;
     if (report) section = receipt(list,get,url,company);
     else if (page === 'dashboard') section = dashboard(list,url);
     else if (page === 'relatorios') section = reports(list,url,company);
-    else if (page === 'pedidos') section = edit ? orderEditor(list,record) : orders(list,url);
-    else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record);
-    else if (page === 'catalogo') section = products(list,edit,record,url);
+    else if (page === 'agenda') section = agenda(list,url);
+    else if (page === 'pedidos') section = edit ? orderEditor(list,record,page,user) : orders(list,url,user);
+    else if (page === 'orcamentos') section = edit ? orderEditor(list,record,page,user) : quotes(list,get);
+    else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record,company);
+    else if (page === 'catalogo') section = products(list,edit,record,url,user);
     else if (page === 'usuarios') section = users(list,get,edit,record,user);
-    else if (page === 'configuracoes') section = settings(company, error ? body : null);
+    else if (page === 'configuracoes') section = settings(company, error ? body : null) + backupPanel();
     content = `<div class="layout"><aside class="sidebar"><a href="/" class="brand">${brand(logo)}<span><strong>${e(company.tradeName || 'Delícias da Li')}</strong><small>Doces e salgados</small></span></a>
-      <nav aria-label="Menu principal">${sections.map(key => `<a href="/${key}" ${page === key ? 'aria-current="page"' : ''}><span aria-hidden="true">${icons[key]}</span>${labels[key]}</a>`).join('')}</nav>
+      <nav aria-label="Menu principal">${sections.map(key => `<a href="/${key}" ${page === key ? 'aria-current="page"' : ''}><span aria-hidden="true">${icons[key]}</span>${labels[key]}${key === 'agenda' ? `<strong id="agenda-count" class="agenda-count" ${alerts.scheduled ? '' : 'hidden'} aria-label="Pedidos de hoje">${alerts.scheduled}</strong>` : ''}</a>`).join('')}</nav>
       <button class="secondary theme-toggle" type="button" id="theme-toggle" aria-pressed="false"><span aria-hidden="true">☾</span> <span id="theme-label">Modo escuro</span></button>
       <div class="account"><span class="avatar">${e(user.name.slice(0,1).toUpperCase())}</span><div><strong>${e(user.name)}</strong><small>${user.role === 'admin' ? 'Administrador' : 'Operador'}</small></div>
       <form method="post" action="/sair"><button class="logout" title="Sair" aria-label="Sair">↗</button></form></div></aside>

@@ -47,3 +47,17 @@ Use `docker compose down` para parar. O volume `delicias-data` conserva os dados
 ## Desenvolvimento sem Docker
 
 Use Node.js 24 ou superior. Execute `npm start` e abra http://localhost:3001. O Node fornece o SQLite e o projeto não requer instalação de pacotes npm. Nesse modo, o banco é criado em `data/`.
+
+## Agenda e operação
+
+- Em **Agenda**, selecione um dia no calendário ou abra **Ver semana**. Os números nos dias representam pedidos agendados, exceto cancelados. O resumo de produção soma os itens dos pedidos em aberto. Um pedido é considerado atrasado após o horário final informado, ou após o horário inicial quando não há horário final.
+- Use **Ativar alertas** na Agenda e autorize as notificações no navegador. O sistema verifica os pedidos de hoje e atrasos periodicamente enquanto uma aba do sistema está aberta. A agenda funciona mesmo em navegadores que só mostram os indicadores dentro do sistema.
+- Em **Orçamentos**, cadastre a cotação e use **Enviar orçamento** para abrir uma mensagem pronta no WhatsApp. Após aprovação, use **Converter em pedido**. Os preços cotados e os detalhes da festa são reaproveitados. Em **Pedidos**, os atalhos **Enviar confirmação** e **Cobrar saldo** abrem mensagens para revisão no WhatsApp.
+- Em **Kits e produtos**, os custos por unidade podem incluir ingredientes, embalagem e mão de obra. Novos itens de pedidos e orçamentos guardam o custo cadastrado naquele momento. Informe o custo da entrega no pedido para calcular a margem estimada em pedidos de entrega. Preencha zero quando a entrega não tiver custo. O relatório identifica os pedidos com custos completos e a margem é uma estimativa.
+- Na edição do pedido ou do orçamento, use **Referências e aprovação do tema** para guardar até duas imagens e registrar a aprovação informada pelo cliente.
+- Em **Configurações**, defina quantas compras concluídas valem um benefício de fidelidade. Em **Fidelidade**, registre o benefício utilizado e consulte o histórico de resgates. Alterar a meta recalcula os benefícios disponíveis. Descontos são lançados no pedido.
+- Em **Usuários**, o administrador pode ajustar, por operador, a edição do catálogo, o registro de pagamentos e o acesso ao dashboard financeiro e aos relatórios.
+
+## Backup e transferência para outro computador
+
+Em **Configurações → Backup e restauração**, use **Baixar backup**. Guarde o JSON em um local privado, pois contém os dados cadastrados e as contas de acesso. Para transferir, suba o sistema na outra máquina, crie uma conta administradora local, abra **Configurações** e selecione o arquivo em **Restaurar backup**. Digite a senha do administrador atual e confirme. A restauração aceita arquivos de até 63 MB, substitui os dados da instalação e encerra as sessões. Em seguida, entre com uma conta administradora que estava no backup. Uma cópia dos dados anteriores à última restauração fica disponível na mesma tela.

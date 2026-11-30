@@ -1,4 +1,4 @@
-import { balance, businessDate, gross, legacyMethod, monthData, orderPayments, paymentMethods, received, reportData, reportTotals } from './finance.js';
+import { balance, billable, businessDate, gross, hasFullCost, orderCost, legacyMethod, monthData, orderPayments, paymentMethods, received, reportData, reportTotals } from './finance.js';
 import { badge, blank, brl, dateBR, e, input, option, options, select, statuses } from './ui.js';
 
 const metric = (icon, label, value, tone, detail = '') => `<article class="metric">
@@ -69,6 +69,8 @@ export function reports(list, url, company) {
   const data = reportData(list, url.searchParams);
   const totals = reportTotals(data);
   const cash = data.axis === 'recebimentos';
+  const rated = cash ? [] : data.entries.map(entry => entry.order).filter(order => billable(order) && hasFullCost(order));
+  const margin = rated.reduce((sum,order) => sum + order.total - orderCost(order),0);
   const titles = { concluidos:'Pedidos por data de conclusão', vendas:'Vendas por data do pedido', agenda:'Pedidos por data agendada', recebimentos:'Recebimentos por data do pagamento' };
   const params = new URLSearchParams(url.searchParams);
   params.delete('gerado');
@@ -90,15 +92,17 @@ export function reports(list, url, company) {
     ${cash ? metric('↓','Total recebido',brl(totals.received),'mint') :
       metric('R$','Valor bruto',brl(totals.gross),'peach') + metric('R$','Faturamento líquido',brl(totals.net),'pink') +
       metric('↓','Recebido nos pedidos',brl(totals.received),'mint') + metric('◷','Saldo a receber',brl(totals.balance),'soft')}</div>
+    ${!cash && rated.length ? `<p class="report-note"><strong>Margem estimada ${brl(margin)}</strong> · ${rated.length} pedido(s) com custos completos.</p>` : ''}
     <p class="report-note muted">${data.axis === 'concluidos' ? 'Pedidos antigos sem data de conclusão usam a data agendada. ' : ''}${cash ? 'Recebimentos de pedidos cancelados são indicados pelo status. Sinais antigos sem data aparecem apenas quando o período está em aberto.' : 'Os totais excluem pedidos cancelados. O filtro de pagamento considera a forma combinada ou recebida; os valores exibem o pedido inteiro.'}</p>
     ${data.entries.length ? `<div class="table-scroll"><table><thead><tr><th>Data</th><th>Pedido / cliente</th><th>Status</th>
-    ${cash ? '<th>Forma / tipo</th><th>Valor recebido</th>' : '<th>Produtos</th><th>Forma(s)</th><th>Total</th><th>Recebido</th><th>Saldo</th>'}</tr></thead><tbody>
+    ${cash ? '<th>Forma / tipo</th><th>Valor recebido</th>' : '<th>Produtos</th><th>Forma(s)</th><th>Total</th><th>Recebido</th><th>Saldo</th><th>Margem estimada</th>'}</tr></thead><tbody>
     ${data.entries.map(({order,customer,date,payment}) => `<tr><td class="report-date">${dateBR(date)}</td><td><a class="text-link" href="/pedidos?ficha=${order.id}">#${order.id}</a><br>${e(customer?.name)}</td><td>${badge(order.status)}</td>
     ${cash ? `<td>${e(payment.method)}<br><small>${e(payment.type)}</small></td><td class="report-money"><strong>${brl(payment.amount)}</strong></td>` :
       `<td>${e(order.items.map(item => item.quantity + ' × ' + item.name).join(', '))}</td>
       <td>${order.expectedPayment ? `<small>Combinada: ${e(order.expectedPayment)}</small>` : ''}
       ${e([...new Set(orderPayments(order).map(item => item.method))].join(', ') || (order.expectedPayment ? '' : '—'))}</td>
       <td class="report-money">${brl(order.total)}${order.discount ? `<small>Bruto ${brl(gross(order))}</small>` : ''}</td>
-      <td class="report-money">${brl(received(order))}</td><td class="report-money">${brl(balance(order))}</td>`}</tr>`).join('')}</tbody></table></div>` :
+      <td class="report-money">${brl(received(order))}</td><td class="report-money">${brl(balance(order))}</td>
+      <td class="report-money">${billable(order) && hasFullCost(order) ? brl(order.total - orderCost(order)) : '—'}</td>`}</tr>`).join('')}</tbody></table></div>` :
     blank('Nenhum registro encontrado', cash ? 'Confira o período e se há pagamentos registrados nos pedidos.' : 'Experimente ajustar os filtros ou o período.')}</section>`;
 }

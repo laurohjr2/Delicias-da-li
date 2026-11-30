@@ -139,3 +139,97 @@ if (themeToggle) {
   });
   update();
 }
+
+const restore = document.querySelector('#backup-restore');
+if (restore) {
+  restore.addEventListener('submit', async event => {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    const result = document.querySelector('#backup-result');
+    const button = restore.querySelector('button[type=submit]');
+    const file = restore.elements.arquivo.files[0];
+    if (file.size > 63 * 1024 * 1024) {
+      result.textContent = 'Escolha um backup de até 63 MB.';
+      return;
+    }
+    button.disabled = true;
+    result.textContent = 'Validando o arquivo e restaurando os dados…';
+    try {
+      const backup = JSON.parse(await file.text());
+      const response = await fetch('/backup', {
+        method:'POST', headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify({ password:restore.elements.password.value, backup })
+      });
+      const payload = await response.json();
+      result.textContent = payload.message;
+      if (response.ok) location.assign('/login?backup=1');
+    } catch {
+      result.textContent = 'Não foi possível ler o backup ou concluir a restauração.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+const agendaCount = document.querySelector('#agenda-count');
+if (agendaCount) {
+  const toggle = document.querySelector('#notify-toggle');
+  const state = document.querySelector('#notify-state');
+  const supported = 'Notification' in window && window.isSecureContext;
+  const preference = 'delicias-agenda-alerts';
+  const lastNotice = 'delicias-agenda-notice';
+  const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
+  const save = (key, value) => { try { localStorage.setItem(key,value); } catch { /* Storage can be disabled. */ } };
+  let enabled = read(preference) === '1';
+  let latest = read(lastNotice);
+  let checking = false;
+  const renderToggle = () => {
+    if (!toggle) return;
+    toggle.disabled = !supported;
+    toggle.textContent = enabled ? 'Desativar alertas' : 'Ativar alertas';
+    state.textContent = !supported ? 'Este navegador só oferece os avisos na agenda.'
+      : Notification.permission === 'denied' ? 'Permita notificações nas configurações do navegador.'
+      : 'Os avisos funcionam enquanto o sistema estiver aberto.';
+  };
+  async function refresh() {
+    if (checking) return;
+    checking = true;
+    try {
+      const response = await fetch('/alertas', { headers:{ Accept:'application/json' } });
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return;
+      const summary = await response.json();
+      agendaCount.textContent = summary.scheduled;
+      agendaCount.hidden = !summary.scheduled;
+      if (!enabled || !supported || Notification.permission !== 'granted') return;
+      const previous = (read(lastNotice) || latest || '').split('|');
+      const key = [summary.today,summary.scheduled,summary.overdue].join('|');
+      if (summary.scheduled || summary.overdue) {
+        const newDay = previous[0] !== summary.today;
+        if (newDay || summary.scheduled > Number(previous[1]) || summary.overdue > Number(previous[2])) {
+          const notification = new Notification('Agenda · Delícias da Li', {
+            body:`${summary.scheduled} pedido(s) de hoje em aberto · ${summary.overdue} atrasado(s).`,
+            tag:'delicias-agenda'
+          });
+          notification.onclick = () => { window.focus(); location.assign('/agenda'); };
+        }
+      }
+      latest = key;
+      save(lastNotice,key);
+    } catch {
+      // The next poll retries if the local server is temporarily unavailable.
+    } finally {
+      checking = false;
+    }
+  }
+  toggle?.addEventListener('click', async () => {
+    if (enabled) enabled = false;
+    else enabled = (await Notification.requestPermission()) === 'granted';
+    save(preference,enabled ? '1' : '0');
+    renderToggle();
+    refresh();
+  });
+  renderToggle();
+  refresh();
+  window.setInterval(refresh, 60000);
+  window.addEventListener('focus', refresh);
+}

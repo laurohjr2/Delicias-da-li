@@ -18,6 +18,12 @@ export const received = order => orderPayments(order).reduce((sum, payment) => s
 export const balance = order => order.total - received(order);
 export const billable = order => order.status !== 'Cancelado';
 
+export const costFields = { ingredients: 'Ingredientes', packaging: 'Embalagem', labor: 'Mão de obra' };
+export const productCost = costs => Object.keys(costFields).reduce((sum, key) => sum + (costs?.[key] || 0), 0);
+export const orderCost = order => (order.deliveryCost || 0) + order.items.reduce((sum, item) => sum + (item.unitCost || 0) * item.quantity, 0);
+export const hasFullCost = order => order.items.every(item => Number.isInteger(item.unitCost))
+  && (order.method !== 'Entrega' || Number.isInteger(order.deliveryCost));
+
 export function matchesOrder(order, customer, params) {
   const query = searchKey(params.get('busca'));
   const product = searchKey(params.get('produto'));
@@ -79,13 +85,15 @@ export function reportCsv(data) {
   const rows = data.axis === 'recebimentos'
     ? [['Data do pagamento','Pedido','Cliente','Status do pedido','Forma','Tipo','Valor (R$)']]
     : [[data.axis === 'concluidos' ? 'Data de conclusão (ou agendada em pedidos antigos)' : data.axis === 'agenda' ? 'Data agendada' : 'Data do pedido','Pedido','Cliente','Produtos','Status','Modalidade',
-      'Forma combinada','Formas recebidas','Bruto (R$)','Desconto (R$)','Total (R$)','Recebido (R$)','Saldo (R$)']];
+      'Forma combinada','Formas recebidas','Bruto (R$)','Desconto (R$)','Total (R$)','Recebido (R$)','Saldo (R$)','Custo estimado (R$)','Margem estimada (R$)']];
   for (const { order, customer, date, payment } of data.entries) {
     const base = [date, order.id, customer?.name];
     rows.push(payment ? [...base, order.status, payment.method, payment.type, reais(payment.amount)] : [
       ...base, order.items.map(item => item.quantity + ' × ' + item.name).join(', '), order.status, order.method, order.expectedPayment,
       [...new Set(orderPayments(order).map(item => item.method))].join(', '),
-      reais(gross(order)), reais(order.discount), reais(order.total), reais(received(order)), reais(balance(order))
+      reais(gross(order)), reais(order.discount), reais(order.total), reais(received(order)), reais(balance(order)),
+      billable(order) && hasFullCost(order) ? reais(orderCost(order)) : '',
+      billable(order) && hasFullCost(order) ? reais(order.total - orderCost(order)) : ''
     ]);
   }
   return '\uFEFF' + rows.map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';

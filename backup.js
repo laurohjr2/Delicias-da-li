@@ -1,0 +1,111 @@
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isDate } from './finance.js';
+import { statuses } from './ui.js';
+
+const format = 'delicias-da-li';
+export const maxBackup = 64 * 1024 * 1024;
+const text = value => typeof value === 'string';
+const integer = value => Number.isSafeInteger(value) && value >= 0;
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const strings = values => Array.isArray(values) && values.every(text);
+const optional = (value, check) => value == null || check(value);
+const image = value => text(value) && (!value || (value.length < 700000 && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)));
+const date = value => text(value) && isDate(value);
+const clock = value => text(value) && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
+function validRecord(kind, value) {
+  if (!object(value)) return false;
+  if (kind === 'clientes') {
+    return text(value.name) && /^55\d{10,11}$/.test(value.phone) && strings(value.addresses)
+      && optional(value.loyaltyHistory, rows => Array.isArray(rows) && rows.every(row => object(row) && date(row.date) && text(row.note)));
+  }
+  if (kind === 'catalogo') {
+    return text(value.name) && text(value.category) && text(value.description) && integer(value.price)
+      && optional(value.costs, costs => object(costs) && ['ingredients','packaging','labor'].every(key => integer(costs[key])));
+  }
+  if (kind === 'usuarios') {
+    return text(value.name) && text(value.email) && /^[a-f0-9]{32}:[a-f0-9]{128}$/.test(value.hash)
+      && ['admin','operador'].includes(value.role) && typeof value.active === 'boolean';
+  }
+  if (!['pedidos','orcamentos'].includes(kind)) return false;
+  return integer(value.customerId) && date(value.date) && clock(value.start) && (!value.end || clock(value.end))
+    && ['Entrega','Retirada'].includes(value.method) && (kind === 'pedidos' ? statuses.includes(value.status) : ['Rascunho','Enviado','Convertido','Recusado'].includes(value.status))
+    && ['subtotal','extra','fee','discount','deposit','total'].every(key => integer(value[key]))
+    && Array.isArray(value.items) && value.items.length > 0 && value.items.length <= 50
+    && value.items.every(item => object(item) && integer(item.productId) && text(item.name) && integer(item.quantity) && item.quantity > 0 && integer(item.price)
+      && optional(item.unitCost,integer))
+    && optional(value.payments, rows => Array.isArray(rows) && rows.every(row => object(row) && date(row.date) && text(row.method) && text(row.type) && integer(row.amount)))
+    && optional(value.completedDate,date) && optional(value.createdDate,date)
+    && optional(value.reference,image) && optional(value.reference2,image);
+}
+
+export function exportBackup(db) {
+  db.exec('BEGIN');
+  try {
+    const records = db.prepare('SELECT id,kind,value FROM records ORDER BY id').all()
+      .map(row => ({ ...row, value: JSON.parse(row.value) }));
+    const settings = db.prepare('SELECT key,value FROM settings ORDER BY key').all();
+    const result = { format, version: 1, createdAt: new Date().toISOString(), records, settings };
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+export function validBackup(snapshot) {
+  if (!object(snapshot) || snapshot.format !== format || snapshot.version !== 1
+    || !Array.isArray(snapshot.records) || !Array.isArray(snapshot.settings)) return false;
+  const ids = new Set();
+  const customerIds = new Set();
+  const emails = new Set();
+  const keys = new Set();
+  let admin = false;
+  for (const row of snapshot.records) {
+    if (!object(row) || !integer(row.id) || !row.id || ids.has(row.id) || !validRecord(row.kind,row.value)) return false;
+    ids.add(row.id);
+    if (row.kind === 'clientes') customerIds.add(row.id);
+    if (row.kind === 'usuarios') {
+      if (emails.has(row.value.email)) return false;
+      emails.add(row.value.email);
+      admin ||= row.value.role === 'admin' && row.value.active;
+    }
+  }
+  if (!admin || snapshot.records.some(row => ['pedidos','orcamentos'].includes(row.kind) && !customerIds.has(row.value.customerId))) return false;
+  for (const row of snapshot.settings) {
+    if (!object(row) || !['catalog','logo','company'].includes(row.key) || keys.has(row.key) || !text(row.value)) return false;
+    keys.add(row.key);
+    if (row.key === 'logo' && !image(row.value)) return false;
+    if (row.key === 'catalog' && row.value !== '1') return false;
+    if (row.key === 'company') {
+      try {
+        const company = JSON.parse(row.value);
+        if (!object(company) || !['logo','pixQr'].every(key => optional(company[key],image))) return false;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return keys.has('catalog');
+}
+
+export function restoreBackup(db, directory, snapshot) {
+  const prior = join(directory, 'anterior-a-restauracao.json');
+  const temporary = prior + '.tmp';
+  writeFileSync(temporary, JSON.stringify(exportBackup(db)), { mode: 0o600 });
+  renameSync(temporary, prior);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('DELETE FROM records; DELETE FROM settings; DELETE FROM sessions;');
+    const record = db.prepare('INSERT INTO records(id,kind,value) VALUES(?,?,?)');
+    const setting = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
+    for (const row of snapshot.records) record.run(row.id, row.kind, JSON.stringify(row.value));
+    for (const row of snapshot.settings) setting.run(row.key, row.value);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+export const previousBackup = directory => readFileSync(join(directory, 'anterior-a-restauracao.json'));
