@@ -79,3 +79,54 @@ if (file) {
   });
 }
 document.querySelector('#print')?.addEventListener('click', () => window.print());
+
+const payments = document.querySelector('#payments');
+if (payments) {
+  const paymentTemplate = document.querySelector('#payment-template');
+  const addPayment = document.querySelector('#add-payment');
+  const updateLimit = () => { addPayment.disabled = payments.children.length >= 50; };
+  addPayment.addEventListener('click', () => {
+    if (payments.children.length >= 50) return;
+    payments.append(paymentTemplate.content.cloneNode(true));
+    const date = payments.lastElementChild.querySelector('[name=paymentDate]');
+    date.value = date.max;
+    date.focus();
+    updateLimit();
+  });
+  payments.addEventListener('click', event => {
+    const button = event.target.closest('.remove-payment');
+    if (!button) return;
+    button.closest('.payment-row').remove();
+    updateLimit();
+    addPayment.focus();
+  });
+  updateLimit();
+}
+
+for (const form of document.querySelectorAll('form[data-confirm]')) {
+  form.addEventListener('submit', event => {
+    if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+  });
+}
+
+const themeToggle = document.querySelector('#theme-toggle');
+if (themeToggle) {
+  const root = document.documentElement;
+  const label = document.querySelector('#theme-label');
+  const update = () => {
+    const dark = root.dataset.theme === 'dark';
+    themeToggle.setAttribute('aria-pressed', String(dark));
+    themeToggle.firstElementChild.textContent = dark ? '☀' : '☾';
+    label.textContent = dark ? 'Modo claro' : 'Modo escuro';
+  };
+  themeToggle.addEventListener('click', () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try {
+      localStorage.setItem('delicias-theme', root.dataset.theme);
+    } catch {
+      // The selected theme remains active for the current page.
+    }
+    update();
+  });
+  update();
+}

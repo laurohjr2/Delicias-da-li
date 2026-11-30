@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { catalog } from './catalog.js';
 import { render, statuses } from './views.js';
+import { businessDate, isDate, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
 
 const directory = process.env.DATA_DIR || 'data';
 mkdirSync(directory, { recursive: true });
@@ -39,8 +40,9 @@ if (!getSetting('catalog')) {
   db.exec('COMMIT');
 }
 
-const pages = new Set(['pedidos','clientes','fidelidade','catalogo','usuarios','marca']);
+const pages = new Set(['dashboard','pedidos','clientes','fidelidade','catalogo','usuarios','configuracoes','relatorios']);
 const stylesheet = readFileSync(new URL('./public/style.css', import.meta.url));
+const theme = readFileSync(new URL('./public/theme.js', import.meta.url));
 const script = readFileSync(new URL('./public/app.js', import.meta.url));
 const must = (test, message) => { if (!test) throw new InputError(message); };
 class InputError extends Error {}
@@ -75,12 +77,29 @@ function fields(body) {
       must(value.length <= max, 'Um dos campos excede o limite de tamanho.');
       return value;
     },
-    money(name) {
-      const value = (body.get(name) || '0').trim().replace(',', '.');
-      must(/^\d{1,7}(\.\d{1,2})?$/.test(value), 'Informe valores válidos em reais.');
-      return Math.round(Number(value) * 100);
-    }
+    money: name => parseMoney(body.get(name))
   };
+}
+function parseMoney(raw) {
+  const value = (raw || '0').trim().replace(',', '.');
+  must(/^\d{1,7}(\.\d{1,2})?$/.test(value), 'Informe valores válidos em reais.');
+  return Math.round(Number(value) * 100);
+}
+function parsePayments(body) {
+  const dates = body.getAll('paymentDate');
+  const methods = body.getAll('paymentMethod');
+  const types = body.getAll('paymentType');
+  const amounts = body.getAll('paymentAmount');
+  must(dates.length <= 50 && [methods, types, amounts].every(values => values.length === dates.length), 'Confira os lançamentos de pagamento.');
+  return dates.flatMap((date, index) => {
+    const method = methods[index];
+    const type = types[index];
+    const amount = parseMoney(amounts[index]);
+    if (!date && !method && !type && !amount) return [];
+    must((isDate(date) && date <= businessDate() && paymentMethods.includes(method))
+      && paymentTypes.includes(type) && amount > 0, 'Informe data, forma, tipo e valor de cada pagamento recebido.');
+    return [{ date, method, type, amount }];
+  });
 }
 function writeRecord(page, body, user) {
   const { str, money } = fields(body);
@@ -115,10 +134,7 @@ function writeRecord(page, body, user) {
     const customer = get('clientes', Number(str('customerId')));
     must(customer, 'Selecione um cliente.');
     const dates = { date: str('date'), start: str('start'), end: str('end') };
-    const day = new Date(dates.date + 'T00:00:00Z');
-    const validDate = /^\d{4}-\d\d-\d\d$/.test(dates.date) && Number.isFinite(day.getTime())
-      && day.toISOString().slice(0,10) === dates.date;
-    must(validDate && /^([01]\d|2[0-3]):[0-5]\d$/.test(dates.start)
+    must(isDate(dates.date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(dates.start)
       && (!dates.end || (/^([01]\d|2[0-3]):[0-5]\d$/.test(dates.end) && dates.end >= dates.start)), 'Informe uma data e horário válidos.');
     const address = str('address');
     const method = str('method');
@@ -137,15 +153,48 @@ function writeRecord(page, body, user) {
     });
     const subtotal = items.reduce((total, item) => total + item.price * item.quantity, 0);
     const extra = money('extra'), fee = method === 'Entrega' ? money('fee') : 0;
-    const deposit = money('deposit'), discount = money('discount');
+    const deposit = body.has('replaceDeposit') ? 0 : (existing?.deposit || 0);
+    const discount = money('discount');
+    const expectedPayment = str('expectedPayment', 60);
+    must(!expectedPayment || paymentMethods.includes(expectedPayment), 'Selecione uma forma de pagamento válida.');
+    const payments = parsePayments(body);
+    const paid = payments.reduce((sum, payment) => sum + payment.amount, deposit);
     const total = subtotal + extra + fee - discount;
-    must(total >= 0 && deposit <= total, 'O desconto e o sinal precisam respeitar o total.');
+    must(total >= 0 && paid <= total, 'O desconto e os pagamentos precisam respeitar o total do pedido.');
     value = { customerId: customer.id, ...dates, address: method === 'Entrega' ? address : '', method, status, items,
       theme: str('theme'), slices: str('slices'), colors: str('colors'), dedication: str('dedication'),
-      filling: str('filling'), notes: str('notes'), extra, fee, deposit, discount, subtotal, total };
+      filling: str('filling'), notes: str('notes'), extra, fee, deposit, discount, subtotal, total, expectedPayment, payments,
+      createdDate: existing ? (existing.createdDate || existing.date) : businessDate() };
   }
   if (page !== 'pedidos') must(value.name, 'Informe o nome.');
   save(page, value, id);
+}
+
+function setUserActivity(body, user) {
+  const account = get('usuarios', Number(body.get('id')));
+  must(account && account.id !== user.id, 'Sua própria conta precisa permanecer ativa.');
+  const action = body.get('action');
+  must(['ativar','inativar'].includes(action), 'Ação inválida.');
+  save('usuarios', { ...account, active: action === 'ativar' }, account.id);
+  if (action === 'inativar') db.prepare('DELETE FROM sessions WHERE user_id=?').run(account.id);
+}
+function companySettings() {
+  return { logo: getSetting('logo') || '', ...JSON.parse(getSetting('company') || '{}') };
+}
+function saveCompany(body) {
+  const { str } = fields(body);
+  const logo = body.get('logo') || '';
+  must(!logo || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(logo), 'Envie uma imagem PNG, JPG ou WebP.');
+  must(logo.length <= 700000, 'A imagem deve ter até 500 KB.');
+  const cnpj = str('cnpj', 24);
+  must(!cnpj || /^(?:[A-Z0-9]{12}\d{2}|[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}\/[A-Z0-9]{4}-\d{2})$/i.test(cnpj), 'Informe um CNPJ com 14 caracteres, com ou sem pontuação.');
+  const pixKey = str('pixKey', 150);
+  const showPix = body.has('showPix');
+  must(!showPix || pixKey, 'Informe a chave Pix para exibi-la nas fichas.');
+  setting('company', JSON.stringify({
+    logo, cnpj: cnpj.toUpperCase(), legalName: str('legalName', 160), tradeName: str('tradeName', 120),
+    pixKey, pixHolder: str('pixHolder', 120), showPix
+  }));
 }
 
 const server = createServer(async (req, res) => {
@@ -153,29 +202,37 @@ const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   const url = new URL('http://localhost' + req.url);
-  const page = url.pathname.slice(1) || 'pedidos';
+  const route = url.pathname.slice(1) || 'dashboard';
+  const page = route === 'marca' ? 'configuracoes' : route;
   const send = (type, body, status = 200) => { res.writeHead(status, { 'Content-Type': type }); res.end(body); };
   const redirect = path => { res.writeHead(303, { Location: path }); res.end(); };
   if (page === 'style.css') return send('text/css; charset=utf-8', stylesheet);
   if (page === 'app.js') return send('text/javascript; charset=utf-8', script);
+  if (page === 'theme.js') return send('text/javascript; charset=utf-8', theme);
   if (page === 'health') return send('text/plain', 'ok');
   const token = req.headers.cookie?.match(/(?:^|; )session=([0-9a-f]{64})(?:;|$)/)?.[1];
-  const session = token && db.prepare('SELECT user_id FROM sessions WHERE token=? AND expires>?').get(token, Date.now());
-  const user = session && get('usuarios', session.user_id);
-  const authorized = user?.active;
+  const currentUser = () => {
+    const session = token && db.prepare('SELECT user_id FROM sessions WHERE token=? AND expires>?').get(token, Date.now());
+    return session && get('usuarios', session.user_id);
+  };
+  let user = currentUser();
+  let authorized = user?.active;
+  const adminOnly = ['configuracoes','usuarios'].includes(page);
+  if (adminOnly && authorized && user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
   const first = !db.prepare("SELECT 1 FROM records WHERE kind='usuarios' LIMIT 1").get();
-  const admin = user?.role === 'admin';
   let body;
   const display = (error, status = 200) => {
     const currentPage = authorized ? page : 'login';
     return send('text/html; charset=utf-8', render({ page: currentPage, user: authorized ? user : null, first,
-      url, error, body, list, get, logo: getSetting('logo') }), status);
+      url, error, body, list, get, company: companySettings() }), status);
   };
   try {
     if (req.method === 'POST') {
       const origin = req.headers.origin;
       must(!origin || new URL(origin).host === req.headers.host, 'Origem inválida.');
       body = await form(req);
+      user = currentUser();
+      authorized = user?.active;
       if (page === 'login') {
         if (authorized) return redirect('/');
         const { str } = fields(body);
@@ -199,20 +256,23 @@ const server = createServer(async (req, res) => {
         res.setHeader('Set-Cookie', 'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
         return redirect('/login');
       }
-      if (['marca','usuarios'].includes(page) && !admin) return send('text/plain', 'Acesso restrito.', 403);
-      if (page === 'marca') {
-        const logo = body.get('logo') || '';
-        must(!logo || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(logo), 'Envie uma imagem PNG, JPG ou WebP.');
-        must(logo.length <= 700000, 'A imagem deve ter até 500 KB.');
-        setting('logo', logo);
-      } else if (['pedidos','clientes','catalogo','usuarios'].includes(page)) writeRecord(page, body, user);
+      if (adminOnly && user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
+      if (page === 'configuracoes') saveCompany(body);
+      else if (page === 'usuarios' && body.has('action')) setUserActivity(body, user);
+      else if (['pedidos','clientes','catalogo','usuarios'].includes(page)) writeRecord(page, body, user);
       else return send('text/plain', 'Página não encontrada.', 404);
       return redirect('/' + page + '?salvo=1');
     }
     if (req.method !== 'GET') return send('text/plain', 'Método inválido.', 405);
     if (!authorized && page !== 'login') return redirect('/login');
     if (authorized && page === 'login') return redirect('/');
-    if (['marca','usuarios'].includes(page) && !admin) return send('text/plain', 'Acesso restrito.', 403);
+    if (route === 'marca') return redirect('/configuracoes');
+    if (page === 'relatorios' && url.searchParams.get('formato') === 'csv') {
+      const data = reportData(list, url.searchParams);
+      if (data.error) return display(data.error, 400);
+      res.setHeader('Content-Disposition', `attachment; filename="delicias-${data.axis}.csv"`);
+      return send('text/csv; charset=utf-8', reportCsv(data));
+    }
     if (page !== 'login' && !pages.has(page)) return send('text/plain', 'Página não encontrada.', 404);
     return display();
   } catch (error) {

@@ -15,7 +15,7 @@ docker compose up --build -d
 
 Os comandos pressupõem que a branch `feat/sistema-delicias-da-li` foi publicada no GitHub. Se a versão já estiver em `main`, use `git switch main`. Se o projeto já estiver clonado, execute `git fetch origin` antes de trocar para uma branch recém-publicada.
 
-Abra http://localhost:3001 e crie a primeira conta administradora. Depois do login, a aba **Usuários** permite cadastrar administradores e operadores. Em **Identidade visual**, selecione e salve o arquivo da logo em PNG, JPG ou WebP de até 500 KB.
+Abra http://localhost:3001 e crie a primeira conta administradora. Depois do login, a aba **Usuários** permite cadastrar, inativar e reativar administradores e operadores. Inativar uma conta encerra suas sessões. Em **Configurações**, cadastre o nome fantasia, a razão social, o CNPJ e a chave Pix. Você pode exibir a chave nas fichas impressas e salvar uma logo em PNG, JPG ou WebP de até 500 KB.
 
 ## Atualizar e operar
 
@@ -33,9 +33,16 @@ Use `docker compose down` para parar. O volume `delicias-data` conserva os dados
 ## Fluxo de trabalho
 
 1. Em **Clientes**, cadastre o telefone com DDD e um endereço completo por linha. Marque **Cliente fidelidade** quando aplicável. A aba **Fidelidade** mostra os clientes marcados, com a quantidade e o valor dos pedidos concluídos.
-2. Em **Kits e produtos**, ajuste os preços e cadastre salgadinhos e ornamentos conforme o cardápio. Os kits 1 a 5, bolos redondos, docinhos, cupcake e tortas das imagens já vêm cadastrados.
-3. Em **Pedidos**, escolha o cliente, os produtos e a data de entrega ou retirada. Registre tema, cores, fatias, dedicatória, recheio, acréscimos, taxa, desconto e sinal. Edite o status conforme o pedido avança. Pedidos concluídos e cancelados aparecem no histórico.
+2. Em **Kits e produtos**, pesquise por nome ou composição, filtre por categoria e disponibilidade, ajuste os preços e cadastre salgadinhos e ornamentos conforme o cardápio. Os kits 1 a 5, bolos redondos, docinhos, cupcake e tortas das imagens já vêm cadastrados.
+3. Em **Pedidos**, escolha o cliente, os produtos e a data de entrega ou retirada. Registre tema, cores, fatias, dedicatória, recheio, acréscimos, taxa e desconto. Escolha a forma de pagamento combinada. Use **Registrar pagamento** para guardar a data, a forma e o valor de cada sinal, parcela ou quitação recebida. Edite o status conforme o pedido avança. Pedidos concluídos e cancelados aparecem no histórico.
 4. Use **Ficha** para imprimir um pedido ou salvá-lo em PDF. **Consolidado** reúne os pedidos do cliente, exceto os cancelados. Valores dos itens são preservados no pedido quando o preço do catálogo muda. Os acréscimos dos recheios e decorações sob consulta são informados no pedido.
+
+## Dashboard e relatórios
+
+- O **Dashboard** usa o mês selecionado. O faturamento líquido soma os pedidos registrados no mês, após descontos e excluindo cancelados. O recebimento do mês segue a data real de cada pagamento, inclusive de pedidos registrados em outros meses. **A receber** mostra o saldo atual das vendas daquele mês.
+- Em **Relatórios**, selecione vendas por data de registro, pedidos por data agendada ou recebimentos por data do pagamento. Combine período, cliente, pedido, produto, status, modalidade e forma de pagamento. Use **Baixar CSV** para planilhas ou **Imprimir / PDF** para salvar uma cópia do relatório.
+- Pedidos antigos sem data de registro usam a data agendada. Sinais antigos sem data e forma continuam no saldo do pedido e aparecem no relatório de recebimentos sem filtro de período. Se você souber os dados do sinal, use a opção de substituição na edição do pedido para registrar o pagamento completo.
+- O botão **Modo escuro** ou **Modo claro** salva a preferência no navegador.
 
 ## Desenvolvimento sem Docker
 
