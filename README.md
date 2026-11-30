@@ -17,6 +17,12 @@ Os comandos pressupõem que a branch `feat/sistema-delicias-da-li` foi publicada
 
 Abra http://localhost:3001 e crie a primeira conta administradora. Depois do login, a aba **Usuários** permite cadastrar, inativar e reativar administradores e operadores. Inativar uma conta encerra suas sessões. Em **Configurações**, cadastre o nome fantasia, a razão social, o CNPJ e a chave Pix. Você pode enviar a imagem do QR Code Pix emitido pelo seu banco e exibi-la nas fichas individuais e consolidadas. A chave em texto é opcional. A logo e o QR Code aceitam PNG, JPG ou WebP de até 500 KB.
 
+## Abrir o sistema sem usar o PowerShell
+
+No Docker Desktop, habilite **Settings → General → Start Docker Desktop when you sign in to your computer**. Após iniciar o contêiner pela primeira vez com o Compose, ele volta a subir automaticamente quando o Docker Desktop inicia, inclusive após entrar no Windows. Aguarde o motor do Docker ficar pronto e abra http://localhost:3001/login.
+
+Use o PowerShell para instalar ou atualizar. Se parar ou remover o contêiner manualmente, inicie-o novamente antes de acessar o sistema. Ao migrar de uma execução direta com Node.js para o Docker, use **Configurações → Backup e restauração** para levar os dados da pasta local ao volume do Docker.
+
 ## Atualizar e operar
 
 Execute os comandos dentro da mesma pasta do projeto para conservar o volume de dados.
