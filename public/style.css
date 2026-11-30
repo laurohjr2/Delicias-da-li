@@ -396,3 +396,12 @@ meter::-moz-meter-bar { background: var(--meter-fill); border-radius: .5rem; }
   .print-order-double .compact-order { min-height: 140mm; break-inside: avoid; }
   .print-order-double .compact-order + .compact-order { border-top: 1px dashed #aaa; padding-top: 3mm; }
 }
+
+.order-print-select { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; padding: .65rem 1rem; color: var(--muted); }
+.order-select-cell { width: 2.75rem; text-align: center; }
+.order-select-cell input { width: auto; margin: .15rem; accent-color: var(--accent-bg); }
+.print-sheet { display: grid; gap: 1rem; }
+@media print {
+  .print-sheet { display: block; }
+  .print-sheet + .print-sheet { break-before: page; }
+}

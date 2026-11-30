@@ -66,3 +66,48 @@ export function printOrderSheet(list, get, url, company) {
     ${compactOrder(order,client(order),company)}${double ? compactOrder(second,client(second),company) : ''}</div>` :
     '<p class="notice error" role="alert">O segundo pedido está indisponível. Escolha outro ou repita o primeiro.</p>'}`;
 }
+
+const orderListFilters = ['historico','busca','status','modalidade','de','ate'];
+
+export function orderPrintControls(params, customerId) {
+  return `<form id="order-print-select" class="order-print-select no-print" action="/pedidos" method="get">
+    <input type="hidden" name="papel" value="a4-lote">
+    ${customerId ? `<input type="hidden" name="clienteHistorico" value="${customerId}">` : ''}
+    ${orderListFilters.filter(name => params.has(name)).map(name => `<input type="hidden" name="${name}" value="${e(params.get(name))}">`).join('')}
+    <span>Marque os pedidos que deseja imprimir.</span>
+    <button type="submit" class="secondary">Imprimir selecionados em A4</button>
+  </form>`;
+}
+export const orderPrintHead = '<th class="order-select-cell no-print"><input type="checkbox" id="select-all-orders" aria-label="Selecionar todos os pedidos exibidos"></th>';
+export const orderPrintCell = id => `<td class="order-select-cell no-print"><input type="checkbox" form="order-print-select" name="pedido" value="${id}" aria-label="Selecionar pedido #${id}"></td>`;
+
+export function printOrderBatch(get, url, company) {
+  const params = url.searchParams;
+  const filters = new URLSearchParams();
+  for (const name of orderListFilters) {
+    if (params.has(name)) filters.set(name,params.get(name));
+  }
+  const customerId = Number(params.get('clienteHistorico'));
+  if (Number.isSafeInteger(customerId) && customerId > 0) filters.set('pedidos',customerId);
+  const returnUrl = (filters.has('pedidos') ? '/clientes' : '/pedidos') + (filters.size ? '?' + filters.toString() : '');
+  const ids = [...new Set(params.getAll('pedido').map(id => /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : null))];
+  const orders = ids.map(id => id ? get('pedidos',id) : null);
+  const unavailable = orders.some(order => !order);
+  const sheetCount = Math.ceil(orders.length / 2);
+  const sheets = [];
+  if (!unavailable) {
+    for (let index = 0; index < orders.length; index += 2) {
+      const pair = orders.slice(index,index + 2);
+      sheets.push(`<section class="print-sheet" aria-label="Folha ${sheets.length + 1}">
+        ${pair.map(order => compactOrder(order,get('clientes',order.customerId),company)).join('')}</section>`);
+    }
+  }
+  return `<section class="panel editor print-options no-print"><div class="card-head">
+    <div><h2>Pedidos selecionados para impressão</h2>
+    ${sheets.length ? `<p>${orders.length} pedido(s) · ${sheetCount} folha(s) A4, para fichas compactas.</p>` : ''}</div>
+    <div class="links"><a class="action" href="${e(returnUrl)}">Voltar à seleção</a>
+    ${sheets.length ? '<button type="button" id="print">Imprimir / PDF</button>' : ''}</div></div>
+    <small>Use A4, layout Retrato e 1 página por folha. Desative os cabeçalhos e rodapés. Pedidos longos podem ocupar páginas adicionais.</small></section>
+    ${sheets.length ? `<div class="print-orders print-order-double">${sheets.join('')}</div>` :
+      `<p class="notice error" role="alert">${unavailable ? 'Há pedidos indisponíveis na seleção. Volte e selecione novamente.' : 'Marque os pedidos na lista para imprimir.'}</p>`}`;
+}

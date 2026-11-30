@@ -75,3 +75,5 @@ Administradores podem usar **Excluir pedido** na lista, na edição ou na ficha.
 Em **Kits e produtos**, administradores podem confirmar a exclusão de um item. Ele sai do catálogo e do cardápio, mantendo o histórico e as receitas dos itens já usados em pedidos.
 
 Na ficha de um pedido, use **Impressão A5** para uma ficha compacta em papel A5, no layout Paisagem. Em **2 fichas em A4**, escolha um segundo pedido ou repita o primeiro, atualize a prévia e imprima em A4, no layout Retrato, com uma página por folha. Desative os cabeçalhos e rodapés do navegador. Fichas extensas podem ocupar páginas adicionais.
+
+Em **Pedidos**, marque os pedidos desejados e use **Imprimir selecionados em A4**. A prévia agrupa dois pedidos diferentes por folha, com uma ficha na última folha se a quantidade for ímpar. Em **Clientes → Histórico de pedidos**, consulte os pedidos de todos os meses daquele cliente, filtre por data agendada ou status e imprima a seleção em A4.

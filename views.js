@@ -1,8 +1,8 @@
-import { printOrderSheet } from './print-views.js';
+import { orderPrintCell, orderPrintControls, orderPrintHead, printOrderBatch, printOrderSheet } from './print-views.js';
 import { fillings } from './catalog.js';
 
 import { e, brl, decimal, dateBR, option, options, input, money, area, select, checkbox, blank, badge, maps, whatsapp, brand, editLink, statuses } from './ui.js';
-import { balance, completionDate, costFields, hasFullCost, orderCost, productCost, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, businessDate } from './finance.js';
+import { balance, completionDate, costFields, hasFullCost, orderCost, productCost, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, isDate, businessDate } from './finance.js';
 import { agenda, backupPanel, orderMessages } from './operation-views.js';
 import { can, loyaltyBalance, permissionFields } from './operations.js';
 import { lossReasons } from './sales-tools.js';
@@ -41,8 +41,42 @@ function customers(list, loyalty, edit, record, company) {
       ${rewards.available ? `<form class="reward-form" method="post" action="/fidelidade"><input type="hidden" name="id" value="${item.id}">
         ${input('Benefício utilizado','benefit','','required maxlength="160" placeholder="Ex.: 10% de desconto"')}<button class="secondary">Registrar resgate</button></form>` : ''}` : ''}
       ${item.notes ? `<p class="muted">${e(item.notes)}</p>` : ''}
-      <div class="links">${whatsapp(item.phone)} ${editLink("clientes",item.id)}</div></article>`;
+      <div class="links">${whatsapp(item.phone)} ${editLink('clientes',item.id)} <a class="action" href="/clientes?pedidos=${item.id}">Histórico de pedidos</a></div></article>`;
   }).join('')}</div>` : blank('Nenhum cliente nesta lista', loyalty ? 'Marque a opção de fidelidade no cadastro do cliente.' : 'Cadastre um cliente para começar a registrar pedidos.')}</section>`;
+}
+
+function customerHistory(list, get, url) {
+  const client = get('clientes',Number(url.searchParams.get('pedidos')));
+  if (!client) return blank('Cliente não encontrado','Volte à lista de clientes e abra o histórico pelo cadastro.');
+  const params = url.searchParams;
+  const from = params.get('de');
+  const to = params.get('ate');
+  const invalidPeriod = (from && !isDate(from)) || (to && !isDate(to)) || (from && to && from > to);
+  const orders = invalidPeriod ? [] : list('pedidos').filter(order => order.customerId === client.id
+    && matchesOrder(order,client,params) && within(order.date,from,to))
+    .sort((a,b) => (b.date + b.start).localeCompare(a.date + a.start) || b.id - a.id);
+  const payable = orders.filter(order => order.status !== 'Cancelado');
+  const total = payable.reduce((sum,order) => sum + order.total,0);
+  const outstanding = payable.reduce((sum,order) => sum + balance(order),0);
+  return `<section class="panel"><div class="panel-head"><div><h2>Histórico de pedidos · ${e(client.name)}</h2>
+      <p>${orders.length} pedido(s) · Total ${brl(total)} · Saldo ${brl(outstanding)}</p>
+      <small>Pedidos cancelados ficam fora dos totais. O período usa a data agendada.</small></div>
+      <div class="links"><a class="action" href="/clientes">Voltar aos clientes</a>
+        <a class="action" href="/pedidos?cliente=${client.id}">Ver consolidado</a></div></div>
+    <form method="get" action="/clientes" class="filters no-print"><input type="hidden" name="pedidos" value="${client.id}">
+      ${input('Buscar pedido ou produto','busca',params.get('busca'),'type="search"')}
+      ${input('Agendado desde','de',from,'type="date"')}${input('Agendado até','ate',to,'type="date"')}
+      ${select('Status','status',options(statuses,params.get('status')))}
+      <div class="filter-actions"><button>Filtrar</button><a class="button secondary" href="/clientes?pedidos=${client.id}">Limpar</a></div></form>
+    ${invalidPeriod ? '<p class="notice error report-message" role="alert">Informe um período válido.</p>' :
+      orders.length ? `${orderPrintControls(params,client.id)}<div class="table-scroll"><table><thead><tr>
+        ${orderPrintHead}<th>Pedido e itens</th><th>Data agendada</th><th>Status</th><th>Total</th><th>Saldo</th><th>Ficha</th>
+      </tr></thead><tbody>${orders.map(order => `<tr>${orderPrintCell(order.id)}
+        <td><strong>#${order.id}</strong><small>${e(order.items.map(item => item.quantity + ' × ' + item.name).join(' · '))}</small></td>
+        <td>${dateBR(order.date)} às ${e(order.start)}<small>${e(order.method)}</small></td><td>${badge(order.status)}</td>
+        <td>${brl(order.total)}</td><td>${brl(balance(order))}</td>
+        <td><a class="action" href="/pedidos?ficha=${order.id}">Ver ficha</a></td></tr>`).join('')}</tbody></table></div>` :
+      blank('Nenhum pedido encontrado','Os pedidos do cliente aparecem aqui conforme os filtros selecionados.')}</section>`;
 }
 
 function catalogDeleteLink(item) {
@@ -308,8 +342,8 @@ function orders(list, url, user) {
     </div>
     <div class="tabs"><a class="${closed ? '' : 'selected'}" href="/pedidos">Em andamento <span>${open.length}</span></a><a class="${closed ? 'selected' : ''}" href="/pedidos?historico=1">Histórico</a></div>
     ${orderFilters(params, 'pedidos')}
-    ${shown.length ? `<div class="table-scroll"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Data e horário</th><th>Status</th><th>Total</th><th>Ações</th></tr></thead><tbody>
-    ${shown.map(o => { const c = customers.get(o.customerId); return `<tr><td><strong>#${o.id}</strong><div class="muted">${e(o.items.map(i => i.name).join(', '))}</div></td>
+    ${shown.length ? `${orderPrintControls(params)}<div class="table-scroll"><table><thead><tr>${orderPrintHead}<th>Pedido</th><th>Cliente</th><th>Data e horário</th><th>Status</th><th>Total</th><th>Ações</th></tr></thead><tbody>
+    ${shown.map(o => { const c = customers.get(o.customerId); return `<tr>${orderPrintCell(o.id)}<td><strong>#${o.id}</strong><div class="muted">${e(o.items.map(i => i.name).join(', '))}</div></td>
     <td><strong>${e(c?.name)}</strong><div class="links">${c ? whatsapp(c.phone) : ''} ${o.address ? maps(o.address) : ''}</div></td>
     <td>${dateBR(o.date)} · ${e(o.start)}${o.end ? '–' + e(o.end) : ''}<div class="muted">${e(o.method)}</div></td>
     <td>${badge(o.status)}${o.status === 'Concluído' ? `<small>${o.completedDate ? 'Em ' + dateBR(o.completedDate) : 'Ref. ' + dateBR(o.date)}</small>` : ''}</td><td><strong>${brl(o.total)}</strong><small>Saldo ${brl(balance(o))}</small></td><td><div class="links order-actions">${editLink('pedidos', o.id)}
@@ -421,6 +455,8 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     const proofId = page === 'pedidos' ? Number(url.searchParams.get('comprovante')) : 0;
     const proofOrder = proofId ? get('pedidos',proofId) : null;
     const utilityTitle = { ingredientes:'Estoque de ingredientes', cardapio:'Cardápio compartilhável' };
+    const customerOrders = page === 'clientes' && url.searchParams.has('pedidos');
+    const batchPrint = page === 'pedidos' && url.searchParams.get('papel') === 'a4-lote';
     const report = page === 'pedidos' && (url.searchParams.has('ficha') || url.searchParams.has('cliente'));
     const sections = Object.keys(labels).filter(key => (user.role === 'admin' || !['usuarios','configuracoes'].includes(key))
       && (can(user,'finance') || !['dashboard','relatorios'].includes(key)));
@@ -430,6 +466,8 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     if (deletingProduct) section = confirmCatalogDeletion(get('catalogo',Number(url.searchParams.get('excluir'))));
     else if (deletingOrder) section = confirmOrderDeletion(orderToDelete, orderToDelete && get('clientes',orderToDelete.customerId));
     else if (proofId) section = proofPage(proofOrder,proofOrder && get('clientes',proofOrder.customerId),company,url.searchParams.has('alterar') || Boolean(error),error ? body : null);
+    else if (customerOrders) section = customerHistory(list,get,url);
+    else if (batchPrint) section = printOrderBatch(get,url,company);
     else if (report) section = receipt(list,get,url,company,user);
     else if (page === 'dashboard') section = dashboard(list,url);
     else if (page === 'relatorios') section = url.searchParams.get('tipo') === 'orcamentos' ? lostQuotes(list,url) : reports(list,url,company);
@@ -451,7 +489,7 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
       <div class="account"><span class="avatar">${e(user.name.slice(0,1).toUpperCase())}</span><div><strong>${e(user.name)}</strong><small>${user.role === 'admin' ? 'Administrador' : 'Operador'}</small></div>
       <form method="post" action="/sair"><button class="logout" title="Sair" aria-label="Sair">↗</button></form></div></aside>
       <main class="workspace"><header class="page-head"><div><h1>${labels[page] || utilityTitle[page] || 'Delícias da Li'}</h1><p>${descriptions[page] || ''}</p></div>
-      ${!edit && !report && !proofId && !deletingOrder && !deletingProduct && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
+      ${!edit && !report && !batchPrint && !customerOrders && !proofId && !deletingOrder && !deletingProduct && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
       ${report || proofId || deletingOrder ? '<a class="button secondary" href="/pedidos">Voltar aos pedidos</a>' : ''}</header>${notice}${section || ''}</main></div>`;
   }
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

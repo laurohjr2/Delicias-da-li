@@ -272,3 +272,23 @@ if (agendaCount) {
   window.setInterval(refresh, 60000);
   window.addEventListener('focus', refresh);
 }
+
+const orderPrintForm = document.querySelector('#order-print-select');
+if (orderPrintForm) {
+  const all = document.querySelector('#select-all-orders');
+  const orders = [...document.querySelectorAll('input[form=order-print-select][name=pedido]')];
+  const print = orderPrintForm.querySelector('button');
+  const refresh = () => {
+    const checked = orders.filter(order => order.checked).length;
+    all.checked = checked === orders.length;
+    all.indeterminate = checked > 0 && checked < orders.length;
+    print.disabled = !checked;
+  };
+  all.addEventListener('change', () => {
+    for (const order of orders) order.checked = all.checked;
+    refresh();
+  });
+  for (const order of orders) order.addEventListener('change',refresh);
+  window.addEventListener('pageshow',refresh);
+  refresh();
+}
