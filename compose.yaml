@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    environment:
+      HOST: 0.0.0.0
+      TZ: America/Sao_Paulo
+    volumes:
+      - delicias-data:/app/data
+volumes:
+  delicias-data:

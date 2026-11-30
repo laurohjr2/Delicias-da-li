@@ -1,0 +1,224 @@
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { catalog } from './catalog.js';
+import { render, statuses } from './views.js';
+
+const directory = process.env.DATA_DIR || 'data';
+mkdirSync(directory, { recursive: true });
+const db = new DatabaseSync(join(directory, 'delicias.sqlite'));
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  CREATE TABLE IF NOT EXISTS records (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, value TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`);
+const getSetting = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
+const setting = (key, value) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run(key, value);
+const decode = row => row && { ...JSON.parse(row.value), id: row.id };
+const list = kind => db.prepare('SELECT id,value FROM records WHERE kind=? ORDER BY id').all(kind).map(decode);
+const get = (kind, id) => decode(db.prepare('SELECT id,value FROM records WHERE kind=? AND id=?').get(kind, id));
+function save(kind, value, id) {
+  if (id) db.prepare('UPDATE records SET value=? WHERE kind=? AND id=?').run(JSON.stringify(value), kind, id);
+  else db.prepare('INSERT INTO records(kind,value) VALUES (?,?)').run(kind, JSON.stringify(value));
+}
+if (!getSetting('catalog')) {
+  db.exec('BEGIN IMMEDIATE');
+  if (!getSetting('catalog')) {
+    for (const [category, name, description, price] of catalog) {
+      save('catalogo', { name, category, description, price: price * 100, active: true });
+    }
+    setting('catalog', '1');
+  }
+  db.exec('COMMIT');
+}
+
+const pages = new Set(['pedidos','clientes','fidelidade','catalogo','usuarios','marca']);
+const stylesheet = readFileSync(new URL('./public/style.css', import.meta.url));
+const script = readFileSync(new URL('./public/app.js', import.meta.url));
+const must = (test, message) => { if (!test) throw new InputError(message); };
+class InputError extends Error {}
+
+function passwordHash(password, salt = randomBytes(16).toString('hex')) {
+  return salt + ':' + scryptSync(password, salt, 64).toString('hex');
+}
+function authenticate(password, stored) {
+  return timingSafeEqual(Buffer.from(passwordHash(password, stored.split(':')[0])), Buffer.from(stored));
+}
+function login(res, user) {
+  const token = randomBytes(32).toString('hex');
+  db.prepare('DELETE FROM sessions WHERE expires <= ?').run(Date.now());
+  db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(token, user.id, Date.now() + 43200000);
+  res.setHeader('Set-Cookie', `session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`);
+}
+async function form(req) {
+  must(req.headers['content-type']?.startsWith('application/x-www-form-urlencoded'), 'Formato inválido.');
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    must(size <= 1500000, 'Arquivo ou formulário muito grande.');
+    chunks.push(chunk);
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString());
+}
+function fields(body) {
+  return {
+    str(name, max = 2000) {
+      const value = (body.get(name) || '').trim();
+      must(value.length <= max, 'Um dos campos excede o limite de tamanho.');
+      return value;
+    },
+    money(name) {
+      const value = (body.get(name) || '0').trim().replace(',', '.');
+      must(/^\d{1,7}(\.\d{1,2})?$/.test(value), 'Informe valores válidos em reais.');
+      return Math.round(Number(value) * 100);
+    }
+  };
+}
+function writeRecord(page, body, user) {
+  const { str, money } = fields(body);
+  const id = Number(str('id'));
+  const existing = id ? get(page, id) : null;
+  must(!id || existing, 'Registro não encontrado.');
+  let value;
+  if (page === 'clientes') {
+    const phone = str('phone', 30).replace(/\D/g, '');
+    must(/^(?:55)?\d{10,11}$/.test(phone), 'Informe o telefone com DDD.');
+    const addresses = str('addresses').split('\n').map(line => line.trim()).filter(Boolean);
+    value = { name: str('name', 120), phone: phone.length <= 11 ? '55' + phone : phone,
+      addresses, loyalty: body.has('loyalty'), notes: str('notes') };
+  } else if (page === 'catalogo') {
+    value = { name: str('name', 120), category: str('category', 60), description: str('description'),
+      price: money('price'), active: body.has('active') };
+    must(value.category, 'Informe a categoria.');
+  } else if (page === 'usuarios') {
+    const email = str('email', 150).toLowerCase();
+    const role = str('role');
+    const password = body.get('password') || '';
+    must(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Informe um e-mail válido.');
+    must(!list('usuarios').some(item => item.email === email && item.id !== id), 'Este e-mail já está cadastrado.');
+    const active = body.has('active');
+    must(['admin','operador'].includes(role), 'Perfil inválido.');
+    must(id !== user.id || (active && role === 'admin'), 'Sua conta precisa permanecer ativa e administradora.');
+    must((existing && !password) || (password.length >= 8 && password.length <= 128), 'Use uma senha de 8 a 128 caracteres.');
+    value = { name: str('name', 120), email, role, active, hash: password ? passwordHash(password) : existing.hash };
+    must(value.name, 'Informe o nome.');
+    if (existing && (password || !active)) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+  } else if (page === 'pedidos') {
+    const customer = get('clientes', Number(str('customerId')));
+    must(customer, 'Selecione um cliente.');
+    const dates = { date: str('date'), start: str('start'), end: str('end') };
+    const day = new Date(dates.date + 'T00:00:00Z');
+    const validDate = /^\d{4}-\d\d-\d\d$/.test(dates.date) && Number.isFinite(day.getTime())
+      && day.toISOString().slice(0,10) === dates.date;
+    must(validDate && /^([01]\d|2[0-3]):[0-5]\d$/.test(dates.start)
+      && (!dates.end || (/^([01]\d|2[0-3]):[0-5]\d$/.test(dates.end) && dates.end >= dates.start)), 'Informe uma data e horário válidos.');
+    const address = str('address');
+    const method = str('method');
+    must(['Entrega','Retirada'].includes(method) && (method === 'Retirada' || address), 'Informe o endereço da entrega.');
+    const status = str('status');
+    must(statuses.includes(status), 'Status inválido.');
+    const quantities = body.getAll('quantity');
+    const products = body.getAll('product');
+    must(products.length > 0 && products.length <= 50 && products.length === quantities.length, 'Inclua de 1 a 50 itens.');
+    const items = products.map((productId, index) => {
+      const product = get('catalogo', Number(productId));
+      const saved = existing?.items.find(item => item.productId === Number(productId));
+      const quantity = Number(quantities[index]);
+      must((product?.active || saved) && Number.isInteger(quantity) && quantity >= 1 && quantity <= 999, 'Confira os produtos e as quantidades.');
+      return { ...(saved || { productId: product.id, name: product.name, price: product.price }), quantity };
+    });
+    const subtotal = items.reduce((total, item) => total + item.price * item.quantity, 0);
+    const extra = money('extra'), fee = method === 'Entrega' ? money('fee') : 0;
+    const deposit = money('deposit'), discount = money('discount');
+    const total = subtotal + extra + fee - discount;
+    must(total >= 0 && deposit <= total, 'O desconto e o sinal precisam respeitar o total.');
+    value = { customerId: customer.id, ...dates, address: method === 'Entrega' ? address : '', method, status, items,
+      theme: str('theme'), slices: str('slices'), colors: str('colors'), dedication: str('dedication'),
+      filling: str('filling'), notes: str('notes'), extra, fee, deposit, discount, subtotal, total };
+  }
+  if (page !== 'pedidos') must(value.name, 'Informe o nome.');
+  save(page, value, id);
+}
+
+const server = createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  const url = new URL('http://localhost' + req.url);
+  const page = url.pathname.slice(1) || 'pedidos';
+  const send = (type, body, status = 200) => { res.writeHead(status, { 'Content-Type': type }); res.end(body); };
+  const redirect = path => { res.writeHead(303, { Location: path }); res.end(); };
+  if (page === 'style.css') return send('text/css; charset=utf-8', stylesheet);
+  if (page === 'app.js') return send('text/javascript; charset=utf-8', script);
+  if (page === 'health') return send('text/plain', 'ok');
+  const token = req.headers.cookie?.match(/(?:^|; )session=([0-9a-f]{64})(?:;|$)/)?.[1];
+  const session = token && db.prepare('SELECT user_id FROM sessions WHERE token=? AND expires>?').get(token, Date.now());
+  const user = session && get('usuarios', session.user_id);
+  const authorized = user?.active;
+  const first = !db.prepare("SELECT 1 FROM records WHERE kind='usuarios' LIMIT 1").get();
+  const admin = user?.role === 'admin';
+  let body;
+  const display = (error, status = 200) => {
+    const currentPage = authorized ? page : 'login';
+    return send('text/html; charset=utf-8', render({ page: currentPage, user: authorized ? user : null, first,
+      url, error, body, list, get, logo: getSetting('logo') }), status);
+  };
+  try {
+    if (req.method === 'POST') {
+      const origin = req.headers.origin;
+      must(!origin || new URL(origin).host === req.headers.host, 'Origem inválida.');
+      body = await form(req);
+      if (page === 'login') {
+        if (authorized) return redirect('/');
+        const { str } = fields(body);
+        const email = str('email', 150).toLowerCase();
+        const password = body.get('password') || '';
+        must(password.length <= 128, 'Senha inválida.');
+        if (!db.prepare("SELECT 1 FROM records WHERE kind='usuarios' LIMIT 1").get()) {
+          const name = str('name', 120);
+          must(name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length >= 8, 'Informe nome, e-mail válido e senha com pelo menos 8 caracteres.');
+          save('usuarios', { name, email, role: 'admin', active: true, hash: passwordHash(password) });
+          return redirect('/login?created=1');
+        }
+        const account = list('usuarios').find(item => item.email === email && item.active);
+        must(account && authenticate(password, account.hash), 'E-mail ou senha inválidos.');
+        login(res, account);
+        return redirect('/');
+      }
+      if (!authorized) return redirect('/login');
+      if (page === 'sair') {
+        db.prepare('DELETE FROM sessions WHERE token=?').run(token);
+        res.setHeader('Set-Cookie', 'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+        return redirect('/login');
+      }
+      if (['marca','usuarios'].includes(page) && !admin) return send('text/plain', 'Acesso restrito.', 403);
+      if (page === 'marca') {
+        const logo = body.get('logo') || '';
+        must(!logo || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(logo), 'Envie uma imagem PNG, JPG ou WebP.');
+        must(logo.length <= 700000, 'A imagem deve ter até 500 KB.');
+        setting('logo', logo);
+      } else if (['pedidos','clientes','catalogo','usuarios'].includes(page)) writeRecord(page, body, user);
+      else return send('text/plain', 'Página não encontrada.', 404);
+      return redirect('/' + page + '?salvo=1');
+    }
+    if (req.method !== 'GET') return send('text/plain', 'Método inválido.', 405);
+    if (!authorized && page !== 'login') return redirect('/login');
+    if (authorized && page === 'login') return redirect('/');
+    if (['marca','usuarios'].includes(page) && !admin) return send('text/plain', 'Acesso restrito.', 403);
+    if (page !== 'login' && !pages.has(page)) return send('text/plain', 'Página não encontrada.', 404);
+    return display();
+  } catch (error) {
+    if (error instanceof InputError) return display(error.message, 400);
+    console.error(error);
+    return send('text/plain; charset=utf-8', 'Erro ao processar a solicitação.', 500);
+  }
+});
+server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => console.log('Delícias da Li pronta na porta', server.address().port));
