@@ -57,7 +57,8 @@ export function agenda(list, url) {
       <div><h3>${e(customer?.name)} · #${order.id}</h3><p>${e(order.items.map(item => item.quantity + ' × ' + item.name).join(' · '))}</p>
       <div class="links">${badge(order.method)}${badge(order.status)}${overdue ? '<span class="badge" data-status="Cancelado">Atrasado</span>' : ''}</div>
       ${order.address ? `<small>${e(order.address)}</small>` : ''}</div>
-      <div class="links">${editLink('pedidos',order.id)}<a class="action" href="/pedidos?ficha=${order.id}">Ficha</a>${order.address ? maps(order.address) : ''}</div></article>`;
+      <div class="links">${editLink('pedidos',order.id)}<a class="action" href="/pedidos?ficha=${order.id}">Ficha</a>${order.address ? maps(order.address) : ''}
+      <a class="action" href="/pedidos?comprovante=${order.id}">${order.proof ? 'Ver comprovante' : 'Registrar recebimento'}</a></div></article>`;
   };
   return `<div class="agenda-alerts"><a class="metric metric-link" href="${agendaUrl(today,false)}"><span>Pedidos de hoje</span><strong>${alerts.scheduled}</strong></a>
     <a class="metric metric-link" href="#atrasados"><span>Atrasados em aberto</span><strong>${alerts.overdue}</strong></a>

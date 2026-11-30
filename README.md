@@ -61,3 +61,11 @@ Use Node.js 24 ou superior. Execute `npm start` e abra http://localhost:3001. O 
 ## Backup e transferência para outro computador
 
 Em **Configurações → Backup e restauração**, use **Baixar backup**. Guarde o JSON em um local privado, pois contém os dados cadastrados e as contas de acesso. Para transferir, suba o sistema na outra máquina, crie uma conta administradora local, abra **Configurações** e selecione o arquivo em **Restaurar backup**. Digite a senha do administrador atual e confirme. A restauração aceita arquivos de até 63 MB, substitui os dados da instalação e encerra as sessões. Em seguida, entre com uma conta administradora que estava no backup. Uma cópia dos dados anteriores à última restauração fica disponível na mesma tela.
+
+## Lista de compras e vendas
+
+- Em **Lista de compras → Estoque de ingredientes**, cadastre cada ingrediente na unidade que será usada nas receitas e informe o estoque disponível. Em **Kits e produtos**, edite o produto e cadastre o rendimento do lote em unidades de venda e os ingredientes usados nesse lote. A lista soma o que os pedidos ativos da semana exigem, desconta o estoque informado e mostra os itens que ainda precisam de receita. Atualize o estoque manualmente.
+- Em **Orçamentos → Monte seu kit**, escolha os itens e quantidades do catálogo, informe o recheio e confira o total. A conversão conserva a composição, as personalizações e os preços do orçamento.
+- Para registrar uma perda, edite o orçamento, marque **Recusado** e selecione o motivo. Em **Relatórios → Orçamentos perdidos**, filtre por data de criação, status ou motivo e exporte CSV ou PDF. A taxa de conversão compara os convertidos aos decididos, que são os convertidos e recusados.
+- Em **Pedidos** ou **Agenda**, use **Registrar recebimento** e informe quem recebeu, a data e o horário reais. O registro conclui o pedido e gera um comprovante que pode ser impresso ou salvo em PDF.
+- Em **Kits e produtos → Cardápio compartilhável**, gere um PDF com a logo e os produtos ativos agrupados por categoria. A foto de cada item pode ser cadastrada na edição do produto. Salve o PDF pelo diálogo de impressão e compartilhe o arquivo.

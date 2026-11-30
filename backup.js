@@ -1,10 +1,12 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDate } from './finance.js';
+import { units } from './sales-tools.js';
 import { statuses } from './ui.js';
 
 const format = 'delicias-da-li';
 export const maxBackup = 64 * 1024 * 1024;
+const measure = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value < 1e8;
 const text = value => typeof value === 'string';
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -20,8 +22,12 @@ function validRecord(kind, value) {
     return text(value.name) && /^55\d{10,11}$/.test(value.phone) && strings(value.addresses)
       && optional(value.loyaltyHistory, rows => Array.isArray(rows) && rows.every(row => object(row) && date(row.date) && text(row.note)));
   }
+  if (kind === 'ingredientes') return text(value.name) && units.includes(value.unit) && measure(value.stock);
   if (kind === 'catalogo') {
     return text(value.name) && text(value.category) && text(value.description) && integer(value.price)
+      && optional(value.menuPhoto,image)
+      && optional(value.recipe, recipe => object(recipe) && integer(recipe.yield) && recipe.yield > 0
+        && Array.isArray(recipe.ingredients) && recipe.ingredients.every(item => object(item) && integer(item.id) && measure(item.amount) && item.amount > 0))
       && optional(value.costs, costs => object(costs) && ['ingredients','packaging','labor'].every(key => integer(costs[key])));
   }
   if (kind === 'usuarios') {
@@ -37,6 +43,8 @@ function validRecord(kind, value) {
       && optional(item.unitCost,integer))
     && optional(value.payments, rows => Array.isArray(rows) && rows.every(row => object(row) && date(row.date) && text(row.method) && text(row.type) && integer(row.amount)))
     && optional(value.completedDate,date) && optional(value.createdDate,date)
+    && optional(value.proof, proof => object(proof) && text(proof.recipient) && date(proof.date) && clock(proof.time)
+      && text(proof.recordedBy) && optional(proof.items,strings))
     && optional(value.reference,image) && optional(value.reference2,image);
 }
 
@@ -59,6 +67,7 @@ export function validBackup(snapshot) {
     || !Array.isArray(snapshot.records) || !Array.isArray(snapshot.settings)) return false;
   const ids = new Set();
   const customerIds = new Set();
+  const ingredientIds = new Set();
   const emails = new Set();
   const keys = new Set();
   let admin = false;
@@ -66,6 +75,7 @@ export function validBackup(snapshot) {
     if (!object(row) || !integer(row.id) || !row.id || ids.has(row.id) || !validRecord(row.kind,row.value)) return false;
     ids.add(row.id);
     if (row.kind === 'clientes') customerIds.add(row.id);
+    if (row.kind === 'ingredientes') ingredientIds.add(row.id);
     if (row.kind === 'usuarios') {
       if (emails.has(row.value.email)) return false;
       emails.add(row.value.email);
@@ -73,6 +83,8 @@ export function validBackup(snapshot) {
     }
   }
   if (!admin || snapshot.records.some(row => ['pedidos','orcamentos'].includes(row.kind) && !customerIds.has(row.value.customerId))) return false;
+  if (snapshot.records.some(row => row.kind === 'catalogo'
+    && row.value.recipe?.ingredients.some(item => !ingredientIds.has(item.id)))) return false;
   for (const row of snapshot.settings) {
     if (!object(row) || !['catalog','logo','company'].includes(row.key) || keys.has(row.key) || !text(row.value)) return false;
     keys.add(row.key);

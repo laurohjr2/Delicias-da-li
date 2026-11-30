@@ -1,6 +1,20 @@
 const items = document.querySelector('#items');
 const template = document.querySelector('#item-template');
 if (items) {
+  const form = items.closest('form');
+  const total = document.querySelector('#order-total');
+  const reais = new Intl.NumberFormat('pt-BR',{ style:'currency', currency:'BRL' });
+  function refreshPrice() {
+    if (!total) return;
+    const amount = name => Math.round(Number(form.elements[name].value.trim().replace(',','.')) * 100) || 0;
+    const subtotal = [...items.querySelectorAll('.item-row')].reduce((sum,row) => {
+      const price = Number(row.querySelector('select').selectedOptions[0]?.dataset.price) || 0;
+      const quantity = Number(row.querySelector('input').value) || 0;
+      return sum + price * quantity;
+    },0);
+    const fee = form.elements.method.value === 'Entrega' ? amount('fee') : 0;
+    total.value = reais.format((subtotal + fee + amount('extra') - amount('discount')) / 100);
+  }
   const updateButtons = () => {
     for (const button of items.querySelectorAll('.remove-item')) button.disabled = items.children.length === 1;
   };
@@ -10,11 +24,13 @@ if (items) {
     items.append(row);
     items.lastElementChild.querySelector('select').focus();
     updateButtons();
+    refreshPrice();
   });
   items.addEventListener('click', event => {
     if (event.target.matches('.remove-item') && items.children.length > 1) {
       event.target.closest('.item-row').remove();
       updateButtons();
+      refreshPrice();
     }
   });
   updateButtons();
@@ -37,6 +53,29 @@ if (items) {
   method.addEventListener('change', updateMethod);
   updateMethod();
   updateAddresses(false);
+  form.addEventListener('input', refreshPrice);
+  form.addEventListener('change', refreshPrice);
+  refreshPrice();
+}
+
+const recipeRows = document.querySelector('#recipe-items');
+if (recipeRows) {
+  const addRecipe = document.querySelector('#add-recipe');
+  const recipeTemplate = document.querySelector('#recipe-template');
+  const refreshLimit = () => { addRecipe.disabled = recipeRows.children.length >= 60; };
+  addRecipe.addEventListener('click', () => {
+    recipeRows.append(recipeTemplate.content.cloneNode(true));
+    recipeRows.lastElementChild.querySelector('select').focus();
+    refreshLimit();
+  });
+  recipeRows.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-recipe]');
+    if (!remove) return;
+    remove.closest('.item-row').remove();
+    refreshLimit();
+    addRecipe.focus();
+  });
+  refreshLimit();
 }
 
 for (const picker of document.querySelectorAll('[data-image-picker]')) {

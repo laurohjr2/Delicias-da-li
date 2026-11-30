@@ -75,7 +75,7 @@ export function reportTotals(data) {
   }), { gross: 0, net: 0, received: 0, balance: 0 });
 }
 
-function csvCell(value) {
+export function csvCell(value) {
   let text = String(value ?? '');
   if (typeof value === 'string' && /^\s*[=+\-@\t\r\n]/u.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';

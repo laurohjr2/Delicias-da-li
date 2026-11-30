@@ -4,11 +4,13 @@ import { e, brl, decimal, dateBR, option, options, input, money, area, select, c
 import { balance, completionDate, costFields, hasFullCost, orderCost, productCost, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, businessDate } from './finance.js';
 import { agenda, backupPanel, orderMessages } from './operation-views.js';
 import { can, loyaltyBalance, permissionFields } from './operations.js';
+import { lossReasons } from './sales-tools.js';
+import { ingredientFields, ingredientList, lostQuotes, proofPage, recipeFields, sharedMenu, shoppingPage } from './sales-views.js';
 import { dashboard, reports, orderFilters } from './commerce-views.js';
 
 export { statuses };
-const labels = { dashboard:'Dashboard', agenda:'Agenda', pedidos:'Pedidos', orcamentos:'Orçamentos', clientes:'Clientes', fidelidade:'Fidelidade', catalogo:'Kits e produtos', relatorios:'Relatórios', usuarios:'Usuários', configuracoes:'Configurações' };
-const icons = { dashboard:'◈', agenda:'▦', pedidos:'▤', orcamentos:'≡', clientes:'♙', fidelidade:'♡', catalogo:'◇', relatorios:'▥', usuarios:'♧', configuracoes:'⚙' };
+const labels = { dashboard:'Dashboard', agenda:'Agenda', compras:'Lista de compras', pedidos:'Pedidos', orcamentos:'Orçamentos', clientes:'Clientes', fidelidade:'Fidelidade', catalogo:'Kits e produtos', relatorios:'Relatórios', usuarios:'Usuários', configuracoes:'Configurações' };
+const icons = { dashboard:'◈', agenda:'▦', compras:'☷', pedidos:'▤', orcamentos:'≡', clientes:'♙', fidelidade:'♡', catalogo:'◇', relatorios:'▥', usuarios:'♧', configuracoes:'⚙' };
 
 function editor(page, title, id, contents, back = '/' + page) {
   return `<section class="panel editor"><h2>${title}</h2><form method="post" action="/${page}" class="form">
@@ -50,7 +52,9 @@ function products(list, edit, record, url, user) {
     area('Descrição e composição','description',record.description) +
     `<fieldset class="wide form-section"><legend>Custo unitário estimado</legend>${Object.entries(costFields).map(([key,label]) =>
       input(label + ' (R$)',key,record.costs ? decimal(record.costs[key]) : '','inputmode="decimal" placeholder="0,00"')).join('')}
-    <small>Deixe todos em branco se ainda desconhece o custo.</small></fieldset>`);
+    <small>Deixe todos em branco se ainda desconhece o custo.</small></fieldset>` +
+    recipeFields(list('ingredientes'),record.recipe) +
+    `<fieldset class="wide"><legend>Foto para o cardápio</legend>${imagePicker('menuPhoto',record.menuPhoto,'Foto do produto','reference-image','Sem foto cadastrada.')}</fieldset>`);
   const entries = list('catalogo');
   const params = url.searchParams;
   const category = params.get('categoria') || '';
@@ -59,7 +63,7 @@ function products(list, edit, record, url, user) {
   const shown = entries.filter(item => (!category || item.category === category)
     && (!query || searchKey(item.name + ' ' + item.description).includes(query))
     && (availability !== 'ativos' || item.active) && (availability !== 'inativos' || !item.active));
-  return `<section class="panel"><div class="panel-head"><h2>Catálogo</h2><span class="count">${shown.length} de ${entries.length}</span></div>
+  return `<section class="panel"><div class="panel-head"><h2>Catálogo</h2><div class="links"><a class="action" href="/cardapio">Cardápio compartilhável</a><span class="count">${shown.length} de ${entries.length}</span></div></div>
     <form class="filters catalog-filters" method="get" action="/catalogo">
       ${input('Pesquisar produto', 'busca', params.get('busca'), 'type="search" placeholder="Nome ou composição"')}
       ${select('Categoria','categoria',options([...new Set(entries.map(item => item.category))],category,'Todas'))}
@@ -118,34 +122,50 @@ function paymentEditor(order) {
   </fieldset>`;
 }
 
-function orderEditor(list, order, page, user) {
+function orderEditor(list, order, page, user, kitBuilder = false) {
   const quote = page === 'orcamentos';
   if (quote && order.status === 'Convertido') return `<section class="panel editor"><h2>Orçamento convertido</h2>
     <a class="button" href="/pedidos?ficha=${order.orderId}">Ver pedido #${order.orderId}</a></section>`;
   const clients = list('clientes');
   if (!clients.length) return `<section class="panel editor"><h2>Novo pedido</h2><p>Cadastre o cliente antes de criar o pedido.</p><a class="button" href="/clientes?novo=1">Cadastrar cliente</a></section>`;
   const products = list('catalogo');
-  const rows = order.items || [{quantity: 1}];
+  const rows = order.items?.length ? order.items : [{quantity:1}];
+  const groupedOptions = item => {
+    const groups = new Map();
+    for (const product of products.filter(p => p.active || p.id === item.productId)) {
+      const saved = order.items?.find(row => row.productId === product.id);
+      const price = saved?.price ?? product.price;
+      if (!groups.has(product.category)) groups.set(product.category,[]);
+      groups.get(product.category).push(`<option value="${product.id}" data-price="${price}" ${Number(item.productId) === product.id ? 'selected' : ''}>${e(saved?.name || product.name)} · ${brl(price)}</option>`);
+    }
+    return option('','Selecione um produto',item.productId) +
+      [...groups].map(([category,values]) => `<optgroup label="${e(category)}">${values.join('')}</optgroup>`).join('');
+  };
   const itemRow = item => `<div class="item-row">
-    ${select('Produto','product',option('','Selecione um produto',item.productId) + products.filter(p => p.active || p.id === item.productId).map(p => option(p.id,`${p.id === item.productId ? item.name : p.name} · ${brl(p.id === item.productId ? item.price : p.price)}`,item.productId)).join(''))}
+    ${select('Produto','product',groupedOptions(item))}
     ${input('Qtd.','quantity',item.quantity,'type="number" min="1" max="999" required')}
     <button type="button" class="secondary remove-item" aria-label="Remover item">×</button></div>`;
-  const title = quote ? (order.id ? 'Editar orçamento' : 'Novo orçamento') : (order.id ? 'Editar pedido' : 'Novo pedido');
+  const title = kitBuilder ? 'Monte seu kit' : quote ? (order.id ? 'Editar orçamento' : 'Novo orçamento') : (order.id ? 'Editar pedido' : 'Novo pedido');
   return editor(page,title,order.id,
     select('Cliente','customerId',option('','Selecione um cliente',order.customerId) + clients.map(c => option(c.id,c.name,order.customerId)).join('')) +
     select('Status','status',(quote ? ['Rascunho','Enviado','Recusado'] : statuses).map(s => option(s,s,order.status)).join('')) +
+    (quote ? select('Motivo da perda','lossReason',options(lossReasons,order.lossReason,'Selecione se recusado')) +
+      input('Observação da perda','lossNote',order.lossNote,'maxlength="500"') : '') +
     select('Modalidade','method',['Entrega','Retirada'].map(s => option(s,s,order.method)).join('')) +
     `<label>Endereço da entrega<input name="address" list="address-list" value="${e(order.address)}"></label>
       <datalist id="address-list"></datalist><div id="client-addresses" hidden>${clients.map(c => `<span data-client="${c.id}">${e(JSON.stringify(c.addresses))}</span>`).join('')}</div>` +
     input('Data','date',order.date,'type="date" required') + input('Horário','start',order.start,'type="time" required') +
     input('Até (opcional)','end',order.end,'type="time"') +
-    `<fieldset class="wide"><legend>Itens do pedido</legend><div id="items">${rows.map(itemRow).join('')}</div>
+    `<fieldset class="wide"><legend>${kitBuilder || order.kitName ? 'Composição do kit' : 'Itens da encomenda'}</legend>
+      ${input('Nome do kit personalizado (opcional)','kitName',order.kitName ?? (kitBuilder ? 'Kit personalizado' : ''),'maxlength="100"')}
+      ${kitBuilder ? '<p class="muted">Escolha o tamanho do bolo no catálogo e adicione doces, salgados ou extras na quantidade desejada. Configure o recheio no campo abaixo.</p>' : ''}<div id="items">${rows.map(itemRow).join('')}</div>
       <template id="item-template">${itemRow({quantity:1})}</template><button type="button" class="secondary" id="add-item">+ Adicionar item</button></fieldset>` +
     input('Tema','theme',order.theme) + input('Fatias','slices',order.slices) + input('Cores','colors',order.colors) +
     input('Dedicatória','dedication',order.dedication) + input('Recheio(s)','filling',order.filling,'list="fillings"') +
     `<datalist id="fillings">${fillings.map(f => option(f,f)).join('')}</datalist>` + area('Observações','notes',order.notes) +
     money('Acréscimos (R$)','extra',order.extra) + money('Taxa de entrega (R$)','fee',order.fee) +
     money('Desconto (R$)','discount',order.discount) +
+    '<div class="notice wide" id="order-preview" aria-live="polite"><strong>Total estimado:</strong> <output id="order-total"></output></div>' +
     select('Forma de pagamento combinada','expectedPayment',options(paymentMethods,order.expectedPayment,'A definir')) +
     `<fieldset class="wide form-section"><legend>Referências e aprovação do tema</legend>
       ${select('Aprovação pelo cliente','approval',['Pendente','Aprovada','Solicitar ajustes'].map(value => option(value,value,order.approval)).join(''))}
@@ -155,20 +175,29 @@ function orderEditor(list, order, page, user) {
     (can(user,'finance') ? input('Custo da entrega (R$)','deliveryCost',order.deliveryCost == null ? '' : decimal(order.deliveryCost),'inputmode="decimal" placeholder="Informe o custo real"') : '') +
     (!quote && can(user,'payments') ? paymentEditor(order) : ''));
 }
-function quotes(list, get) {
+function quotes(list, get, user) {
   const entries = list('orcamentos').reverse();
   return `<section class="panel"><div class="panel-head"><div><h2>Orçamentos</h2>
-    <p>Envie ao cliente. Após a aprovação, converta em pedido com os preços e itens cotados.</p></div></div>
+    <p>Envie ao cliente. Após a aprovação, converta em pedido com os preços e itens cotados.</p></div>
+    <div class="links"><a class="button secondary" href="/orcamentos?novo=1&amp;kit=1">Monte seu kit</a>
+    ${can(user,'finance') ? '<a class="action" href="/relatorios?tipo=orcamentos">Orçamentos perdidos</a>' : ''}</div></div>
     ${entries.length ? `<div class="cards">${entries.map(quote => {
       const client = get('clientes',quote.customerId);
       return `<article class="card"><div class="card-head"><h3>#${quote.id} · ${e(client?.name)}</h3>${badge(quote.status)}</div>
         <p>${dateBR(quote.date)} às ${e(quote.start)} · ${brl(quote.total)}</p>
+        ${quote.kitName ? `<p><strong>${e(quote.kitName)}</strong></p>` : ''}
+        ${quote.status === 'Recusado' ? `<p>Motivo: ${e(quote.lossReason || 'Não informado')}</p>` : ''}
         <p>${e(quote.items.map(item => item.quantity + ' × ' + item.name).join(' · '))}</p>
         <div class="links">${quote.status === 'Convertido' ? `<a class="action" href="/pedidos?ficha=${quote.orderId}">Pedido #${quote.orderId}</a>` :
           editLink('orcamentos',quote.id) + orderMessages(quote,client,true)}
         ${['Rascunho','Enviado'].includes(quote.status) ? `<form action="/orcamentos" method="post" data-confirm="Converter o orçamento aprovado em pedido?">
           <input type="hidden" name="id" value="${quote.id}"><button class="action activate" name="action" value="converter">Converter em pedido</button></form>` : ''}</div></article>`;
     }).join('')}</div>` : blank('Nenhum orçamento cadastrado','Use Novo orçamento para preparar uma cotação.')}</section>`;
+}
+
+function proofLink(order) {
+  if (order.status === 'Cancelado' && !order.proof) return '';
+  return `<a class="action" href="/pedidos?comprovante=${order.id}">${order.proof ? 'Ver comprovante' : 'Registrar recebimento'}</a>`;
 }
 
 function receipt(list, get, url, company) {
@@ -179,12 +208,12 @@ function receipt(list, get, url, company) {
   if (!orders.length) return blank('Nenhum pedido encontrado','Volte à lista e selecione um pedido.');
   const sum = key => brl(orders.reduce((total,o) => total + (o[key] || 0),0));
   return `<section class="panel receipt"><div class="panel-head">${brand(company.logo)}<div><h2>${id ? 'Ficha de pedido' : 'Pedido consolidado'}</h2><p>${e(company.tradeName || 'Delícias da Li')}</p></div>
-    <div class="links no-print print">${id ? orderMessages(orders[0],customer) : ''}<button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div><div class="receipt-body">
+    <div class="links no-print print">${id ? orderMessages(orders[0],customer) + proofLink(orders[0]) : ''}<button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div><div class="receipt-body">
     ${company.legalName || company.cnpj ? `<p class="muted">${e(company.legalName)}${company.cnpj ? ' · CNPJ ' + e(company.cnpj) : ''}</p>` : ''}
     <h3>Cliente · ${e(customer?.name)} · +${e(customer?.phone)}</h3>
     ${orders.map(o => `<article class="receipt-order"><h3>Pedido #${o.id} · ${dateBR(o.date)} às ${e(o.start)}${o.end ? ' até ' + e(o.end) : ''}</h3>
       <p>${e(o.method)}${o.address ? ' · ' + e(o.address) : ''}</p>
-      ${[['Tema',o.theme],['Fatias',o.slices],['Cores',o.colors],['Dedicatória',o.dedication],['Recheio',o.filling],['Observações',o.notes]].filter(([,value]) => value).map(([label,value]) => `<p><strong>${label}</strong> · ${e(value)}</p>`).join('')}
+      ${[['Kit personalizado',o.kitName],['Tema',o.theme],['Fatias',o.slices],['Cores',o.colors],['Dedicatória',o.dedication],['Recheio',o.filling],['Observações',o.notes]].filter(([,value]) => value).map(([label,value]) => `<p><strong>${label}</strong> · ${e(value)}</p>`).join('')}
       <table><thead><tr><th>Item</th><th>Qtd.</th><th>Unitário</th><th>Total</th></tr></thead><tbody>
       ${o.items.map(i => `<tr><td>${e(i.name)}</td><td>${i.quantity}</td><td>${brl(i.price)}</td><td>${brl(i.price*i.quantity)}</td></tr>`).join('')}</tbody></table>
       <p>Acréscimos ${brl(o.extra)} · Taxa ${brl(o.fee)} · Desconto ${brl(o.discount)} · <strong>Total ${brl(o.total)}</strong></p>
@@ -239,7 +268,7 @@ function orders(list, url, user) {
     <td>${badge(o.status)}${o.status === 'Concluído' ? `<small>${o.completedDate ? 'Em ' + dateBR(o.completedDate) : 'Ref. ' + dateBR(o.date)}</small>` : ''}</td><td><strong>${brl(o.total)}</strong><small>Saldo ${brl(balance(o))}</small></td><td><div class="links order-actions">${editLink('pedidos', o.id)}
     <a class="action" href="/pedidos?ficha=${o.id}"><span aria-hidden="true">▤</span> Ficha</a>
     <a class="action" href="/pedidos?cliente=${o.customerId}"><span aria-hidden="true">▥</span> Consolidado</a>
-    ${orderMessages(o,c)}
+    ${orderMessages(o,c)}${proofLink(o)}
     ${can(user,'finance') && hasFullCost(o) ? `<small>Margem estimada ${brl(o.total - orderCost(o))}</small>` : ''}</div></td></tr>`; }).join('')}</tbody></table></div>`
     : blank(filtered ? 'Nenhum resultado encontrado' : closed ? 'Histórico vazio' : 'Nenhum pedido em andamento', filtered ? 'Ajuste os filtros ou tente outro termo.' : closed ? 'Nenhum pedido encerrado neste mês. Use os filtros para buscar outros períodos.' : 'Use o botão Novo pedido para registrar uma encomenda.')}</section>`;
 }
@@ -286,13 +315,14 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
       <button>${first ? 'Criar conta' : 'Entrar'}</button></form></section></main>`;
   } else {
     const editId = Number(url.searchParams.get('editar') || body?.get('id'));
-    const edit = ['clientes','pedidos','catalogo','usuarios','orcamentos'].includes(page) && !body?.has('action')
+    const edit = ['clientes','pedidos','catalogo','usuarios','orcamentos','ingredientes'].includes(page) && !body?.has('action')
       && (url.searchParams.has('novo') || Boolean(editId) || Boolean(error && body));
     const record = (editId && get(page,editId)) || {};
     if (error && body && edit) {
-      const orderFields = ['customerId','status','method','address','date','start','end','theme','slices','colors','dedication','filling','notes','expectedPayment','approval'];
+      const orderFields = ['customerId','status','method','address','date','start','end','theme','slices','colors','dedication','filling','notes','expectedPayment','approval','kitName','lossReason','lossNote'];
       const editableFields = {
         clientes: ['name','phone','notes'],
+        ingredientes: ['name','stock','unit'],
         catalogo: ['name','category','description'],
         usuarios: ['name','email','role'],
         pedidos: orderFields, orcamentos: orderFields
@@ -308,7 +338,13 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
           record[key] = Math.round(Number((body.get(key) || '').replace(',','.')) * 100);
         }
       }
+      if (page === 'ingredientes' && record.id) record.unit = get(page,record.id).unit;
       if (page === 'catalogo') {
+        if (body.has('recipeForm')) {
+          const amounts = body.getAll('recipeAmount');
+          record.recipe = { yield:body.get('recipeYield'), ingredients:body.getAll('recipeIngredient').slice(0,60)
+            .map((id,index) => ({ id, amount:amounts[index] })) };
+        }
         record.costs = Object.fromEntries(Object.keys(costFields).map(key => [key,Math.round(Number((body.get(key) || '').replace(',','.')) * 100)]));
       }
       if (page === 'usuarios' && body.has('permissionsForm')) {
@@ -332,18 +368,25 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
         });
       }
     }
+    const proofId = page === 'pedidos' ? Number(url.searchParams.get('comprovante')) : 0;
+    const proofOrder = proofId ? get('pedidos',proofId) : null;
+    const utilityTitle = { ingredientes:'Estoque de ingredientes', cardapio:'Cardápio compartilhável' };
     const report = page === 'pedidos' && (url.searchParams.has('ficha') || url.searchParams.has('cliente'));
     const sections = Object.keys(labels).filter(key => (user.role === 'admin' || !['usuarios','configuracoes'].includes(key))
       && (can(user,'finance') || !['dashboard','relatorios'].includes(key)));
     const descriptions = {agenda:'Acompanhe os pedidos de cada dia, a produção da semana e os atrasos.',orcamentos:'Prepare cotações e converta as aprovadas em pedidos.',dashboard:'Veja como as vendas e os recebimentos evoluem ao longo do mês.',relatorios:'Filtre pedidos, vendas e pagamentos para imprimir ou exportar.',pedidos:'Gerencie suas encomendas, retiradas e entregas.',clientes:'Mantenha os contatos e endereços à mão.',fidelidade:'Acompanhe os clientes cadastrados no programa.',catalogo:'Gerencie os itens e os preços do cardápio.',usuarios:'Controle quem pode acessar o sistema.',configuracoes:'Gerencie os dados da empresa, a logo e a chave Pix.'};
-    const actions = {pedidos:'Novo pedido',orcamentos:'Novo orçamento',clientes:'Novo cliente',catalogo:can(user,'prices') ? 'Novo produto' : '',usuarios:'Novo usuário'};
+    const actions = {ingredientes:can(user,'prices') ? 'Novo ingrediente' : '',pedidos:'Novo pedido',orcamentos:'Novo orçamento',clientes:'Novo cliente',catalogo:can(user,'prices') ? 'Novo produto' : '',usuarios:'Novo usuário'};
     let section;
-    if (report) section = receipt(list,get,url,company);
+    if (proofId) section = proofPage(proofOrder,proofOrder && get('clientes',proofOrder.customerId),company,url.searchParams.has('alterar') || Boolean(error),error ? body : null);
+    else if (report) section = receipt(list,get,url,company);
     else if (page === 'dashboard') section = dashboard(list,url);
-    else if (page === 'relatorios') section = reports(list,url,company);
+    else if (page === 'relatorios') section = url.searchParams.get('tipo') === 'orcamentos' ? lostQuotes(list,url) : reports(list,url,company);
+    else if (page === 'compras') section = shoppingPage(list,url);
+    else if (page === 'cardapio') section = sharedMenu(list,company);
+    else if (page === 'ingredientes') section = edit ? editor(page,record.id ? 'Editar ingrediente' : 'Novo ingrediente',record.id,ingredientFields(record)) : ingredientList(list,can(user,'prices'));
     else if (page === 'agenda') section = agenda(list,url);
     else if (page === 'pedidos') section = edit ? orderEditor(list,record,page,user) : orders(list,url,user);
-    else if (page === 'orcamentos') section = edit ? orderEditor(list,record,page,user) : quotes(list,get);
+    else if (page === 'orcamentos') section = edit ? orderEditor(list,record,page,user,url.searchParams.has('kit')) : quotes(list,get,user);
     else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record,company);
     else if (page === 'catalogo') section = products(list,edit,record,url,user);
     else if (page === 'usuarios') section = users(list,get,edit,record,user);
@@ -353,9 +396,9 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
       <button class="secondary theme-toggle" type="button" id="theme-toggle" aria-pressed="false"><span aria-hidden="true">☾</span> <span id="theme-label">Modo escuro</span></button>
       <div class="account"><span class="avatar">${e(user.name.slice(0,1).toUpperCase())}</span><div><strong>${e(user.name)}</strong><small>${user.role === 'admin' ? 'Administrador' : 'Operador'}</small></div>
       <form method="post" action="/sair"><button class="logout" title="Sair" aria-label="Sair">↗</button></form></div></aside>
-      <main class="workspace"><header class="page-head"><div><h1>${labels[page] || 'Delícias da Li'}</h1><p>${descriptions[page] || ''}</p></div>
-      ${!edit && !report && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
-      ${report ? '<a class="button secondary" href="/pedidos">Voltar aos pedidos</a>' : ''}</header>${notice}${section || ''}</main></div>`;
+      <main class="workspace"><header class="page-head"><div><h1>${labels[page] || utilityTitle[page] || 'Delícias da Li'}</h1><p>${descriptions[page] || ''}</p></div>
+      ${!edit && !report && !proofId && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
+      ${report || proofId ? '<a class="button secondary" href="/pedidos">Voltar aos pedidos</a>' : ''}</header>${notice}${section || ''}</main></div>`;
   }
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${labels[page] ? labels[page] + ' · ' : ''}Delícias da Li</title><script src="/theme.js"></script><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>${content}</body></html>`;

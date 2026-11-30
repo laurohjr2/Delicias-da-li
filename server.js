@@ -1,3 +1,5 @@
+import { lossReasons, quoteReport, units } from './sales-tools.js';
+import { lostQuotesCsv } from './sales-views.js';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -5,9 +7,9 @@ import { join } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { catalog } from './catalog.js';
 import { render, statuses } from './views.js';
-import { alertSummary, can, loyaltyBalance, permissionFields } from './operations.js';
+import { alertSummary, can, currentBusinessTime, loyaltyBalance, permissionFields } from './operations.js';
 import { exportBackup, maxBackup, previousBackup, restoreBackup, validBackup } from './backup.js';
-import { businessDate, completionDate, costFields, isDate, productCost, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
+import { businessDate, completionDate, costFields, isDate, productCost, searchKey, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
 
 const directory = process.env.DATA_DIR || 'data';
 mkdirSync(directory, { recursive: true });
@@ -49,7 +51,7 @@ if (!getSetting('catalog')) {
   db.exec('COMMIT');
 }
 
-const pages = new Set(['dashboard','pedidos','clientes','fidelidade','catalogo','usuarios','configuracoes','relatorios','agenda','orcamentos']);
+const pages = new Set(['dashboard','pedidos','clientes','fidelidade','catalogo','usuarios','configuracoes','relatorios','agenda','orcamentos','compras','ingredientes','cardapio']);
 const stylesheet = readFileSync(new URL('./public/style.css', import.meta.url));
 const theme = readFileSync(new URL('./public/theme.js', import.meta.url));
 const script = readFileSync(new URL('./public/app.js', import.meta.url));
@@ -113,6 +115,29 @@ function parsePayments(body) {
     return [{ date, method, type, amount }];
   });
 }
+function parseMeasure(raw) {
+  const value = (raw || '').trim().replace(',', '.');
+  must(/^\d{1,8}(\.\d{1,3})?$/.test(value), 'Informe uma quantidade com até três casas decimais.');
+  return Number(value);
+}
+function parseRecipe(body) {
+  const ids = body.getAll('recipeIngredient');
+  const amounts = body.getAll('recipeAmount');
+  must(ids.length === amounts.length && ids.length <= 60, 'Confira os ingredientes da receita.');
+  const seen = new Set();
+  const ingredients = ids.flatMap((raw,index) => {
+    if (!raw && !amounts[index].trim()) return [];
+    const id = Number(raw);
+    const amount = parseMeasure(amounts[index]);
+    must(get('ingredientes',id) && amount > 0 && !seen.has(id), 'Escolha ingredientes diferentes com quantidade maior que zero.');
+    seen.add(id);
+    return [{ id, amount }];
+  });
+  if (!ingredients.length) return null;
+  const yieldCount = Number(body.get('recipeYield'));
+  must(Number.isInteger(yieldCount) && yieldCount >= 1 && yieldCount <= 99999, 'Informe quantas unidades de venda a receita rende.');
+  return { yield:yieldCount, ingredients };
+}
 function writeRecord(page, body, user) {
   const { str, money } = fields(body);
   const id = Number(str('id'));
@@ -126,9 +151,18 @@ function writeRecord(page, body, user) {
     const addresses = str('addresses').split('\n').map(line => line.trim()).filter(Boolean);
     value = { name: str('name', 120), phone: phone.length <= 11 ? '55' + phone : phone,
       addresses, loyalty: body.has('loyalty'), notes: str('notes'), loyaltyHistory: existing?.loyaltyHistory || [] };
+  } else if (page === 'ingredientes') {
+    const name = str('name',120);
+    const unit = existing?.unit || str('unit',5);
+    must(units.includes(unit), 'Selecione a unidade do ingrediente.');
+    must(!list('ingredientes').some(item => item.id !== id && searchKey(item.name) === searchKey(name)),
+      'Já existe um ingrediente com esse nome.');
+    value = { name, unit, stock:parseMeasure(body.get('stock')) };
   } else if (page === 'catalogo') {
     value = { name: str('name', 120), category: str('category', 60), description: str('description'),
       price: money('price'), active: body.has('active'),
+      menuPhoto: body.has('menuPhoto') ? imageField(body,'menuPhoto','Foto do cardápio') : existing?.menuPhoto || '',
+      recipe: body.has('recipeForm') ? parseRecipe(body) : existing?.recipe ?? null,
       costs: Object.keys(costFields).some(key => body.get(key)?.trim())
         ? Object.fromEntries(Object.keys(costFields).map(key => [key,money(key)])) : null };
     must(value.category, 'Informe a categoria.');
@@ -170,6 +204,12 @@ function writeRecord(page, body, user) {
       return { ...(saved || { productId: product.id, name: product.name, price: product.price,
         unitCost: product.costs ? productCost(product.costs) : null }), quantity };
     });
+    const kitName = body.has('kitName') ? str('kitName',100) : existing?.kitName || '';
+    const lossReason = quote && status === 'Recusado' ? str('lossReason',80) : '';
+    if (quote && status === 'Recusado') {
+      must(lossReasons.includes(lossReason) || (existing?.status === 'Recusado' && !lossReason && !existing.lossReason),
+        'Selecione o motivo da perda do orçamento.');
+    }
     const subtotal = items.reduce((total, item) => total + item.price * item.quantity, 0);
     const extra = money('extra'), fee = method === 'Entrega' ? money('fee') : 0;
     const editPayments = !quote && can(user,'payments');
@@ -195,10 +235,26 @@ function writeRecord(page, body, user) {
       theme: str('theme'), slices: str('slices'), colors: str('colors'), dedication: str('dedication'),
       filling: str('filling'), notes: str('notes'), extra, fee, deposit, discount, subtotal, total, expectedPayment, payments,
       ...references, approval, approvalDate: approval === 'Aprovada' ? existing?.approvalDate || today : null, deliveryCost,
+      kitName, lossReason, lossNote: lossReason ? str('lossNote',500) : '', proof: existing?.proof,
       completedDate, createdDate: existing ? (existing.createdDate || existing.date) : today };
   }
   if (page !== 'pedidos' && !quote) must(value.name, 'Informe o nome.');
   save(page, value, id);
+}
+
+function recordProof(body, user) {
+  const { str } = fields(body);
+  const order = get('pedidos',Number(str('id')));
+  must(order && order.status !== 'Cancelado', 'Pedido não está disponível para registrar recebimento.');
+  const date = str('proofDate',10);
+  const time = str('proofTime',5);
+  const recipient = str('recipient',120);
+  must(recipient && isDate(date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) && date + 'T' + time <= currentBusinessTime(),
+    'Informe quem recebeu e uma data e um horário de recebimento válidos.');
+  const proof = { recipient, date, time, note:str('proofNote',500), recordedBy:user.name, method:order.proof?.method || order.method,
+    address:order.proof?.address ?? order.address, items:order.proof?.items || order.items.map(item => item.quantity + ' × ' + item.name) };
+  save('pedidos',{ ...order, proof, status:'Concluído', completedDate:date },order.id);
+  return order.id;
 }
 
 function convertQuote(body) {
@@ -282,7 +338,7 @@ const server = createServer(async (req, res) => {
   let authorized = user?.active;
   const adminOnly = ['configuracoes','usuarios','backup'].includes(page);
   if (adminOnly && authorized && user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
-  if (authorized && page === 'catalogo' && req.method === 'POST' && !can(user,'prices')) {
+  if (authorized && ['catalogo','ingredientes'].includes(page) && req.method === 'POST' && !can(user,'prices')) {
     return send('text/plain', 'Acesso restrito.', 403);
   }
   const financeOnly = ['dashboard','relatorios'].includes(page);
@@ -342,12 +398,13 @@ const server = createServer(async (req, res) => {
         return redirect('/login');
       }
       if (adminOnly && user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
-      if (page === 'catalogo' && !can(user,'prices')) return send('text/plain', 'Acesso restrito.', 403);
+      if (['catalogo','ingredientes'].includes(page) && !can(user,'prices')) return send('text/plain', 'Acesso restrito.', 403);
+      if (page === 'pedidos' && body.get('action') === 'comprovante') return redirect('/pedidos?comprovante=' + recordProof(body,user) + '&salvo=1');
       if (page === 'configuracoes') saveCompany(body);
       else if (page === 'orcamentos' && body.get('action') === 'converter') return redirect('/pedidos?editar=' + convertQuote(body) + '&salvo=1');
       else if (page === 'fidelidade') redeemLoyalty(body);
       else if (page === 'usuarios' && body.has('action')) setUserActivity(body, user);
-      else if (['pedidos','clientes','catalogo','usuarios','orcamentos'].includes(page)) writeRecord(page, body, user);
+      else if (['pedidos','clientes','catalogo','usuarios','orcamentos','ingredientes'].includes(page)) writeRecord(page, body, user);
       else return send('text/plain', 'Página não encontrada.', 404);
       return redirect('/' + page + '?salvo=1');
     }
@@ -366,11 +423,17 @@ const server = createServer(async (req, res) => {
       res.setHeader('Content-Disposition', `attachment; filename="delicias-backup-${businessDate()}${url.searchParams.has('anterior') ? '-anterior' : ''}.json"`);
       return send('application/json; charset=utf-8', snapshot);
     }
-    if (page === 'catalogo' && (url.searchParams.has('editar') || url.searchParams.has('novo')) && !can(user,'prices')) {
+    if (['catalogo','ingredientes'].includes(page) && (url.searchParams.has('editar') || url.searchParams.has('novo')) && !can(user,'prices')) {
       return send('text/plain; charset=utf-8', 'Acesso restrito.', 403);
     }
     if (route === 'marca') return redirect('/configuracoes');
     if (page === 'relatorios' && url.searchParams.get('formato') === 'csv') {
+      if (url.searchParams.get('tipo') === 'orcamentos') {
+        const data = quoteReport(list,url.searchParams);
+        if (data.error) return display(undefined,400);
+        res.setHeader('Content-Disposition', 'attachment; filename="delicias-orcamentos.csv"');
+        return send('text/csv; charset=utf-8', lostQuotesCsv(data));
+      }
       const data = reportData(list, url.searchParams);
       if (data.error) return display(undefined, 400);
       res.setHeader('Content-Disposition', `attachment; filename="delicias-${data.axis}.csv"`);

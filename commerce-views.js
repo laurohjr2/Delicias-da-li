@@ -79,7 +79,7 @@ export function reports(list, url, company) {
   const to = url.searchParams.get('ate');
   const period = from && to ? `${dateBR(from)} a ${dateBR(to)}`
     : from ? `Desde ${dateBR(from)}` : to ? `Até ${dateBR(to)}` : 'Todo o período';
-  return `<section class="panel report-controls no-print"><div class="panel-head"><h2>Filtros do relatório</h2></div>
+  return `<section class="panel report-controls no-print"><div class="panel-head"><h2>Filtros do relatório</h2><a class="action" href="/relatorios?tipo=orcamentos">Orçamentos perdidos</a></div>
     ${orderFilters(url.searchParams,'relatorios')}</section>
     <section class="panel report-result" id="resultado" aria-labelledby="report-title">
     ${data.error ? `<p class="notice error report-message" role="alert">${e(data.error)}</p>` :
