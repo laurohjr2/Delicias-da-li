@@ -122,10 +122,10 @@ function paymentEditor(order) {
   </fieldset>`;
 }
 
-function orderEditor(list, order, page, user, kitBuilder = false) {
+function orderEditor(list, get, order, page, user, kitBuilder = false) {
   const quote = page === 'orcamentos';
   if (quote && order.status === 'Convertido') return `<section class="panel editor"><h2>Orçamento convertido</h2>
-    <a class="button" href="/pedidos?ficha=${order.orderId}">Ver pedido #${order.orderId}</a></section>`;
+    ${convertedOrderLink(order,get)}</section>`;
   const clients = list('clientes');
   if (!clients.length) return `<section class="panel editor"><h2>Novo pedido</h2><p>Cadastre o cliente antes de criar o pedido.</p><a class="button" href="/clientes?novo=1">Cadastrar cliente</a></section>`;
   const products = list('catalogo');
@@ -173,8 +173,30 @@ function orderEditor(list, order, page, user, kitBuilder = false) {
       ${imagePicker('reference',order.reference,'Foto de referência 1','reference-image','Sem imagem.')}
       ${imagePicker('reference2',order.reference2,'Foto de referência 2','reference-image','Sem imagem.')}</fieldset>` +
     (can(user,'finance') ? input('Custo da entrega (R$)','deliveryCost',order.deliveryCost == null ? '' : decimal(order.deliveryCost),'inputmode="decimal" placeholder="Informe o custo real"') : '') +
-    (!quote && can(user,'payments') ? paymentEditor(order) : ''));
+    (!quote && can(user,'payments') ? paymentEditor(order) : '')) +
+    (!quote && order.id && user.role === 'admin' ? `<div class="access-panel">${deleteLink(order)}</div>` : '');
 }
+function convertedOrderLink(quote, get) {
+  if (!Number.isSafeInteger(quote.orderId)) return '<small>Pedido indisponível.</small>';
+  return get('pedidos',quote.orderId) ? `<a class="action" href="/pedidos?ficha=${quote.orderId}">Pedido #${quote.orderId}</a>` :
+    `<small>Pedido #${quote.orderId} excluído.</small>`;
+}
+
+function deleteLink(order) {
+  return `<a class="action danger" href="/pedidos?excluir=${order.id}">Excluir pedido</a>`;
+}
+function confirmOrderDeletion(order, client) {
+  if (!order) return blank('Pedido não encontrado','O pedido pode já ter sido excluído.');
+  return `<section class="panel editor"><h2>Excluir pedido #${order.id}?</h2>
+    <p>${e(client?.name)} · ${dateBR(order.date)} às ${e(order.start)} · ${brl(order.total)}</p>
+    <p>Após confirmar, este pedido e seus pagamentos deixarão de aparecer no histórico e nos totais. O pedido também sairá da agenda e da lista de compras.</p>
+    <form class="links" method="post" action="/pedidos?excluir=${order.id}">
+      <input type="hidden" name="id" value="${order.id}">
+      <a class="button secondary" href="/pedidos?ficha=${order.id}">Voltar à ficha</a>
+      <button class="action danger" name="action" value="excluir">Confirmar exclusão</button>
+    </form></section>`;
+}
+
 function quotes(list, get, user) {
   const entries = list('orcamentos').reverse();
   return `<section class="panel"><div class="panel-head"><div><h2>Orçamentos</h2>
@@ -188,7 +210,7 @@ function quotes(list, get, user) {
         ${quote.kitName ? `<p><strong>${e(quote.kitName)}</strong></p>` : ''}
         ${quote.status === 'Recusado' ? `<p>Motivo: ${e(quote.lossReason || 'Não informado')}</p>` : ''}
         <p>${e(quote.items.map(item => item.quantity + ' × ' + item.name).join(' · '))}</p>
-        <div class="links">${quote.status === 'Convertido' ? `<a class="action" href="/pedidos?ficha=${quote.orderId}">Pedido #${quote.orderId}</a>` :
+        <div class="links">${quote.status === 'Convertido' ? convertedOrderLink(quote,get) :
           editLink('orcamentos',quote.id) + orderMessages(quote,client,true)}
         ${['Rascunho','Enviado'].includes(quote.status) ? `<form action="/orcamentos" method="post" data-confirm="Converter o orçamento aprovado em pedido?">
           <input type="hidden" name="id" value="${quote.id}"><button class="action activate" name="action" value="converter">Converter em pedido</button></form>` : ''}</div></article>`;
@@ -200,7 +222,7 @@ function proofLink(order) {
   return `<a class="action" href="/pedidos?comprovante=${order.id}">${order.proof ? 'Ver comprovante' : 'Registrar recebimento'}</a>`;
 }
 
-function receipt(list, get, url, company) {
+function receipt(list, get, url, company, user) {
   const client = get('clientes', Number(url.searchParams.get('cliente')));
   const id = Number(url.searchParams.get('ficha'));
   const orders = id ? [get('pedidos',id)].filter(Boolean) : list('pedidos').filter(o => o.customerId === client?.id && o.status !== 'Cancelado');
@@ -208,7 +230,7 @@ function receipt(list, get, url, company) {
   if (!orders.length) return blank('Nenhum pedido encontrado','Volte à lista e selecione um pedido.');
   const sum = key => brl(orders.reduce((total,o) => total + (o[key] || 0),0));
   return `<section class="panel receipt"><div class="panel-head">${brand(company.logo)}<div><h2>${id ? 'Ficha de pedido' : 'Pedido consolidado'}</h2><p>${e(company.tradeName || 'Delícias da Li')}</p></div>
-    <div class="links no-print print">${id ? orderMessages(orders[0],customer) + proofLink(orders[0]) : ''}<button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div><div class="receipt-body">
+    <div class="links no-print print">${id ? orderMessages(orders[0],customer) + proofLink(orders[0]) + (user.role === 'admin' ? deleteLink(orders[0]) : '') : ''}<button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div><div class="receipt-body">
     ${company.legalName || company.cnpj ? `<p class="muted">${e(company.legalName)}${company.cnpj ? ' · CNPJ ' + e(company.cnpj) : ''}</p>` : ''}
     <h3>Cliente · ${e(customer?.name)} · +${e(customer?.phone)}</h3>
     ${orders.map(o => `<article class="receipt-order"><h3>Pedido #${o.id} · ${dateBR(o.date)} às ${e(o.start)}${o.end ? ' até ' + e(o.end) : ''}</h3>
@@ -268,7 +290,7 @@ function orders(list, url, user) {
     <td>${badge(o.status)}${o.status === 'Concluído' ? `<small>${o.completedDate ? 'Em ' + dateBR(o.completedDate) : 'Ref. ' + dateBR(o.date)}</small>` : ''}</td><td><strong>${brl(o.total)}</strong><small>Saldo ${brl(balance(o))}</small></td><td><div class="links order-actions">${editLink('pedidos', o.id)}
     <a class="action" href="/pedidos?ficha=${o.id}"><span aria-hidden="true">▤</span> Ficha</a>
     <a class="action" href="/pedidos?cliente=${o.customerId}"><span aria-hidden="true">▥</span> Consolidado</a>
-    ${orderMessages(o,c)}${proofLink(o)}
+    ${orderMessages(o,c)}${proofLink(o)}${user.role === 'admin' ? deleteLink(o) : ''}
     ${can(user,'finance') && hasFullCost(o) ? `<small>Margem estimada ${brl(o.total - orderCost(o))}</small>` : ''}</div></td></tr>`; }).join('')}</tbody></table></div>`
     : blank(filtered ? 'Nenhum resultado encontrado' : closed ? 'Histórico vazio' : 'Nenhum pedido em andamento', filtered ? 'Ajuste os filtros ou tente outro termo.' : closed ? 'Nenhum pedido encerrado neste mês. Use os filtros para buscar outros períodos.' : 'Use o botão Novo pedido para registrar uma encomenda.')}</section>`;
 }
@@ -301,7 +323,7 @@ function settings(company, body) {
 
 export function render({page,user,first,url,error,body,list,get,company,alerts}) {
   const logo = company.logo;
-  const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>` : url.searchParams.has('salvo') ? '<p class="notice" role="status">Alterações salvas.</p>' : '';
+  const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>` : url.searchParams.has('excluido') ? '<p class="notice" role="status">Pedido excluído.</p>' : url.searchParams.has('salvo') ? '<p class="notice" role="status">Alterações salvas.</p>' : '';
   const loginPage = page === 'login';
   let content;
   if (loginPage) {
@@ -368,6 +390,8 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
         });
       }
     }
+    const deletingOrder = page === 'pedidos' && url.searchParams.has('excluir');
+    const orderToDelete = deletingOrder ? get('pedidos',Number(url.searchParams.get('excluir'))) : null;
     const proofId = page === 'pedidos' ? Number(url.searchParams.get('comprovante')) : 0;
     const proofOrder = proofId ? get('pedidos',proofId) : null;
     const utilityTitle = { ingredientes:'Estoque de ingredientes', cardapio:'Cardápio compartilhável' };
@@ -377,16 +401,18 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     const descriptions = {agenda:'Acompanhe os pedidos de cada dia, a produção da semana e os atrasos.',orcamentos:'Prepare cotações e converta as aprovadas em pedidos.',dashboard:'Veja como as vendas e os recebimentos evoluem ao longo do mês.',relatorios:'Filtre pedidos, vendas e pagamentos para imprimir ou exportar.',pedidos:'Gerencie suas encomendas, retiradas e entregas.',clientes:'Mantenha os contatos e endereços à mão.',fidelidade:'Acompanhe os clientes cadastrados no programa.',catalogo:'Gerencie os itens e os preços do cardápio.',usuarios:'Controle quem pode acessar o sistema.',configuracoes:'Gerencie os dados da empresa, a logo e a chave Pix.'};
     const actions = {ingredientes:can(user,'prices') ? 'Novo ingrediente' : '',pedidos:'Novo pedido',orcamentos:'Novo orçamento',clientes:'Novo cliente',catalogo:can(user,'prices') ? 'Novo produto' : '',usuarios:'Novo usuário'};
     let section;
-    if (proofId) section = proofPage(proofOrder,proofOrder && get('clientes',proofOrder.customerId),company,url.searchParams.has('alterar') || Boolean(error),error ? body : null);
-    else if (report) section = receipt(list,get,url,company);
+    if (deletingOrder) section = confirmOrderDeletion(orderToDelete, orderToDelete && get('clientes',orderToDelete.customerId));
+    else if (proofId) section = proofPage(proofOrder,proofOrder && get('clientes',proofOrder.customerId),company,url.searchParams.has('alterar') || Boolean(error),error ? body : null);
+    else if (report) section = receipt(list,get,url,company,user);
     else if (page === 'dashboard') section = dashboard(list,url);
     else if (page === 'relatorios') section = url.searchParams.get('tipo') === 'orcamentos' ? lostQuotes(list,url) : reports(list,url,company);
     else if (page === 'compras') section = shoppingPage(list,url);
     else if (page === 'cardapio') section = sharedMenu(list,company);
     else if (page === 'ingredientes') section = edit ? editor(page,record.id ? 'Editar ingrediente' : 'Novo ingrediente',record.id,ingredientFields(record)) : ingredientList(list,can(user,'prices'));
     else if (page === 'agenda') section = agenda(list,url);
-    else if (page === 'pedidos') section = edit ? orderEditor(list,record,page,user) : orders(list,url,user);
-    else if (page === 'orcamentos') section = edit ? orderEditor(list,record,page,user,url.searchParams.has('kit')) : quotes(list,get,user);
+    else if (page === 'pedidos' && editId && !record.id) section = blank('Pedido não encontrado','O pedido pode já ter sido excluído.');
+    else if (page === 'pedidos') section = edit ? orderEditor(list,get,record,page,user) : orders(list,url,user);
+    else if (page === 'orcamentos') section = edit ? orderEditor(list,get,record,page,user,url.searchParams.has('kit')) : quotes(list,get,user);
     else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record,company);
     else if (page === 'catalogo') section = products(list,edit,record,url,user);
     else if (page === 'usuarios') section = users(list,get,edit,record,user);
@@ -397,8 +423,8 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
       <div class="account"><span class="avatar">${e(user.name.slice(0,1).toUpperCase())}</span><div><strong>${e(user.name)}</strong><small>${user.role === 'admin' ? 'Administrador' : 'Operador'}</small></div>
       <form method="post" action="/sair"><button class="logout" title="Sair" aria-label="Sair">↗</button></form></div></aside>
       <main class="workspace"><header class="page-head"><div><h1>${labels[page] || utilityTitle[page] || 'Delícias da Li'}</h1><p>${descriptions[page] || ''}</p></div>
-      ${!edit && !report && !proofId && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
-      ${report || proofId ? '<a class="button secondary" href="/pedidos">Voltar aos pedidos</a>' : ''}</header>${notice}${section || ''}</main></div>`;
+      ${!edit && !report && !proofId && !deletingOrder && actions[page] ? `<a class="button" href="/${page}?novo=1">+ ${actions[page]}</a>` : ''}
+      ${report || proofId || deletingOrder ? '<a class="button secondary" href="/pedidos">Voltar aos pedidos</a>' : ''}</header>${notice}${section || ''}</main></div>`;
   }
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${labels[page] ? labels[page] + ' · ' : ''}Delícias da Li</title><script src="/theme.js"></script><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>${content}</body></html>`;

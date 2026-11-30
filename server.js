@@ -242,6 +242,16 @@ function writeRecord(page, body, user) {
   save(page, value, id);
 }
 
+function deleteOrder(id, user) {
+  must(Number.isSafeInteger(id) && id > 0, 'Pedido não encontrado.');
+  const result = db.prepare(`
+    UPDATE records SET kind='pedidos_excluidos',
+      value=json_set(value,'$.deletedAt',?,'$.deletedBy',?)
+    WHERE kind='pedidos' AND id=?
+  `).run(new Date().toISOString(),user.id,id);
+  must(result.changes, 'Pedido não encontrado ou já excluído.');
+}
+
 function recordProof(body, user) {
   const { str } = fields(body);
   const order = get('pedidos',Number(str('id')));
@@ -399,6 +409,13 @@ const server = createServer(async (req, res) => {
       }
       if (adminOnly && user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
       if (['catalogo','ingredientes'].includes(page) && !can(user,'prices')) return send('text/plain', 'Acesso restrito.', 403);
+      if (page === 'pedidos' && body.get('action') === 'excluir') {
+        if (user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
+        const id = Number(body.get('id'));
+        must(url.searchParams.get('excluir') === String(id), 'Confirme a exclusão do pedido.');
+        deleteOrder(id,user);
+        return redirect('/pedidos?excluido=1');
+      }
       if (page === 'pedidos' && body.get('action') === 'comprovante') return redirect('/pedidos?comprovante=' + recordProof(body,user) + '&salvo=1');
       if (page === 'configuracoes') saveCompany(body);
       else if (page === 'orcamentos' && body.get('action') === 'converter') return redirect('/pedidos?editar=' + convertQuote(body) + '&salvo=1');
@@ -425,6 +442,9 @@ const server = createServer(async (req, res) => {
     }
     if (['catalogo','ingredientes'].includes(page) && (url.searchParams.has('editar') || url.searchParams.has('novo')) && !can(user,'prices')) {
       return send('text/plain; charset=utf-8', 'Acesso restrito.', 403);
+    }
+    if (page === 'pedidos' && url.searchParams.has('excluir') && user.role !== 'admin') {
+      return send('text/plain', 'Acesso restrito.', 403);
     }
     if (route === 'marca') return redirect('/configuracoes');
     if (page === 'relatorios' && url.searchParams.get('formato') === 'csv') {

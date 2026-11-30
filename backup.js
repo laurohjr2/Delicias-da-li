@@ -34,9 +34,9 @@ function validRecord(kind, value) {
     return text(value.name) && text(value.email) && /^[a-f0-9]{32}:[a-f0-9]{128}$/.test(value.hash)
       && ['admin','operador'].includes(value.role) && typeof value.active === 'boolean';
   }
-  if (!['pedidos','orcamentos'].includes(kind)) return false;
+  if (!['pedidos','pedidos_excluidos','orcamentos'].includes(kind)) return false;
   return integer(value.customerId) && date(value.date) && clock(value.start) && (!value.end || clock(value.end))
-    && ['Entrega','Retirada'].includes(value.method) && (kind === 'pedidos' ? statuses.includes(value.status) : ['Rascunho','Enviado','Convertido','Recusado'].includes(value.status))
+    && ['Entrega','Retirada'].includes(value.method) && (kind === 'orcamentos' ? ['Rascunho','Enviado','Convertido','Recusado'].includes(value.status) : statuses.includes(value.status))
     && ['subtotal','extra','fee','discount','deposit','total'].every(key => integer(value[key]))
     && Array.isArray(value.items) && value.items.length > 0 && value.items.length <= 50
     && value.items.every(item => object(item) && integer(item.productId) && text(item.name) && integer(item.quantity) && item.quantity > 0 && integer(item.price)
@@ -82,7 +82,7 @@ export function validBackup(snapshot) {
       admin ||= row.value.role === 'admin' && row.value.active;
     }
   }
-  if (!admin || snapshot.records.some(row => ['pedidos','orcamentos'].includes(row.kind) && !customerIds.has(row.value.customerId))) return false;
+  if (!admin || snapshot.records.some(row => ['pedidos','pedidos_excluidos','orcamentos'].includes(row.kind) && !customerIds.has(row.value.customerId))) return false;
   if (snapshot.records.some(row => row.kind === 'catalogo'
     && row.value.recipe?.ingredients.some(item => !ingredientIds.has(item.id)))) return false;
   for (const row of snapshot.settings) {

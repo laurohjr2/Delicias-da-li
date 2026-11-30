@@ -69,3 +69,5 @@ Em **Configurações → Backup e restauração**, use **Baixar backup**. Guarde
 - Para registrar uma perda, edite o orçamento, marque **Recusado** e selecione o motivo. Em **Relatórios → Orçamentos perdidos**, filtre por data de criação, status ou motivo e exporte CSV ou PDF. A taxa de conversão compara os convertidos aos decididos, que são os convertidos e recusados.
 - Em **Pedidos** ou **Agenda**, use **Registrar recebimento** e informe quem recebeu, a data e o horário reais. O registro conclui o pedido e gera um comprovante que pode ser impresso ou salvo em PDF.
 - Em **Kits e produtos → Cardápio compartilhável**, gere um PDF com a logo e os produtos ativos agrupados por categoria. A foto de cada item pode ser cadastrada na edição do produto. Salve o PDF pelo diálogo de impressão e compartilhe o arquivo.
+
+Administradores podem usar **Excluir pedido** na lista, na edição ou na ficha. A confirmação retira o pedido e seus pagamentos do histórico, da agenda, da lista de compras e dos totais. O registro de exclusão permanece no backup administrativo.
