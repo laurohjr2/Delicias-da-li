@@ -298,14 +298,13 @@ function writeRecord(page, body, user) {
 }
 
 function archiveRecord(kind, id, user) {
-  const label = kind === 'pedidos' ? 'Pedido' : 'Item';
-  must(Number.isSafeInteger(id) && id > 0, `${label} não encontrado.`);
+  must(Number.isSafeInteger(id) && id > 0, 'Registro não encontrado.');
   const result = db.prepare(`
     UPDATE records SET kind=?,
       value=json_set(value,'$.deletedAt',?,'$.deletedBy',?)
     WHERE kind=? AND id=?
   `).run(kind + '_excluidos',new Date().toISOString(),user.id,kind,id);
-  must(result.changes, `${label} não encontrado ou já excluído.`);
+  must(result.changes, 'Registro não encontrado ou já excluído.');
 }
 
 function recordProof(body, user) {
@@ -468,12 +467,15 @@ const server = createServer(async (req, res) => {
       if (financeOnly && !can(user,'finance')) return send('text/plain','Acesso restrito.',403);
       if (adminOnly && user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
       if (['catalogo','ingredientes'].includes(page) && !can(user,'prices')) return send('text/plain', 'Acesso restrito.', 403);
-      if (['pedidos','catalogo'].includes(page) && body.get('action') === 'excluir') {
+      if (['pedidos','catalogo','compras'].includes(page) && body.get('action') === 'excluir') {
         if (user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
         const id = Number(body.get('id'));
         must(url.searchParams.get('excluir') === String(id), 'Confirme a exclusão do registro.');
+        const purchase = page === 'compras' ? get('compras',id) : null;
         archiveRecord(page,id,user);
-        return redirect('/' + page + '?excluido=1');
+        const params = new URLSearchParams({excluido:'1'});
+        if (purchase) params.set('dia',purchase.date);
+        return redirect('/' + page + '?' + params);
       }
       if (page === 'pedidos' && body.get('action') === 'comprovante') return redirect('/pedidos?comprovante=' + recordProof(body,user) + '&salvo=1');
       if (page === 'configuracoes') saveCompany(body);
@@ -515,7 +517,7 @@ const server = createServer(async (req, res) => {
     if (['catalogo','ingredientes'].includes(page) && (url.searchParams.has('editar') || url.searchParams.has('novo')) && !can(user,'prices')) {
       return send('text/plain; charset=utf-8', 'Acesso restrito.', 403);
     }
-    if (['pedidos','catalogo'].includes(page) && url.searchParams.has('excluir') && user.role !== 'admin') {
+    if (['pedidos','catalogo','compras'].includes(page) && url.searchParams.has('excluir') && user.role !== 'admin') {
       return send('text/plain', 'Acesso restrito.', 403);
     }
     if (page === 'fidelidade') return redirect('/clientes');

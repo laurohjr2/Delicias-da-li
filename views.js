@@ -1,4 +1,4 @@
-import { purchaseEditor, purchaseNotes, purchasesPage, purchasesReport } from './purchase-views.js';
+import { confirmPurchaseDeletion, purchaseEditor, purchaseNotes, purchasesPage, purchasesReport } from './purchase-views.js';
 import { orderPrintCell, orderPrintControls, orderPrintHead, printOrderBatch, printOrderSheet } from './print-views.js';
 import { fillings } from './catalog.js';
 
@@ -419,7 +419,10 @@ function settings(company, body) {
 
 export function render({page,user,first,url,error,body,list,get,company,alerts}) {
   const logo = company.logo;
-  const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>` : url.searchParams.has('excluido') ? (page === 'catalogo' ? '<p class="notice" role="status">Item excluído do catálogo.</p>' : '<p class="notice" role="status">Pedido excluído.</p>') : url.searchParams.has('salvo') ? '<p class="notice" role="status">Alterações salvas.</p>' : '';
+  const deletedMessage = { catalogo:'Item excluído do catálogo.', pedidos:'Pedido excluído.', compras:'Compra excluída.' }[page];
+  const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>`
+    : deletedMessage && url.searchParams.has('excluido') ? `<p class="notice" role="status">${deletedMessage}</p>`
+    : url.searchParams.has('salvo') ? '<p class="notice" role="status">Alterações salvas.</p>' : '';
   const loginPage = page === 'login';
   let content;
   if (loginPage) {
@@ -517,12 +520,13 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     }
     else if (page === 'compras') {
       if (!can(user,'finance') || url.searchParams.get('aba') === 'planejamento') section = shoppingPage(list,url,can(user,'finance'));
+      else if (url.searchParams.has('excluir')) section = confirmPurchaseDeletion(get('compras',Number(url.searchParams.get('excluir'))));
       else if (url.searchParams.has('notas')) section = purchaseNotes(list,get('compras',Number(url.searchParams.get('notas'))));
       else if (url.searchParams.has('novo') || url.searchParams.has('editar')) {
         const purchase = url.searchParams.has('editar') ? get('compras',Number(url.searchParams.get('editar'))) : null;
         section = !purchase && url.searchParams.has('editar') ? blank('Compra não encontrada','Volte à lista de compras.')
-          : purchaseEditor(list,purchase,error ? body : null);
-      } else section = purchasesPage(list,url);
+          : purchaseEditor(list,purchase,error ? body : null,user.role === 'admin');
+      } else section = purchasesPage(list,url,user.role === 'admin');
     }
     else if (page === 'cardapio') section = sharedMenu(list,company);
     else if (page === 'ingredientes') section = edit ? editor(page,record.id ? 'Editar insumo' : 'Novo insumo',record.id,ingredientFields(record)) : ingredientList(list,can(user,'prices'));

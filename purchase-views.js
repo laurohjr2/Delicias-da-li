@@ -7,7 +7,21 @@ const quantity = value => new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3
 const pieColors = ['#b5477d','#2e8678','#c77732','#7259a9','#3579b1','#9b5645'];
 const noteLink = id => '/compras?notas=' + id;
 
-function purchaseTable(data, report = false) {
+const deletePurchaseLink = id => `<a class="action danger" href="/compras?excluir=${id}">Excluir compra</a>`;
+
+export function confirmPurchaseDeletion(purchase) {
+  if (!purchase) return blank('Compra não encontrada','A compra pode já ter sido excluída.');
+  return `<section class="panel editor"><h2>Excluir compra #${purchase.id}?</h2>
+    <p>${dateBR(purchase.date)} · ${e(purchase.supplier)} · <strong>${brl(purchase.total)}</strong></p>
+    <p>A compra sairá da lista, dos totais e dos relatórios. As notas vinculadas serão mantidas no backup.</p>
+    <form class="links" method="post" action="/compras?excluir=${purchase.id}">
+      <input type="hidden" name="id" value="${purchase.id}">
+      <a class="button secondary" href="/compras?dia=${e(purchase.date)}">Voltar à semana</a>
+      <button class="action danger" name="action" value="excluir">Confirmar exclusão</button>
+    </form></section>`;
+}
+
+function purchaseTable(data, {report = false, canDelete = false} = {}) {
   return data.purchases.length ? `<div class="table-scroll"><table><thead><tr>
     <th>Data</th><th>Compra e fornecedor</th><th>Insumos</th><th>Valor gasto</th>${report ? '<th>Notas</th>' : ''}<th class="no-print">Ações</th></tr></thead><tbody>
     ${data.purchases.map(purchase => `<tr><td class="report-date">${dateBR(purchase.date)}</td>
@@ -16,11 +30,11 @@ function purchaseTable(data, report = false) {
       <td class="report-money"><strong>${brl(purchase.total)}</strong></td>
       ${report ? `<td>${data.notes.get(purchase.id) || 0}</td>` : ''}
       <td class="no-print"><div class="links"><a class="action" href="${noteLink(purchase.id)}">${report ? 'Ver notas' : 'Anexar / ver notas'} (${data.notes.get(purchase.id) || 0})</a>
-        ${report ? '' : `<a class="action" href="/compras?editar=${purchase.id}">Editar</a>`}</div></td></tr>`).join('')}
+        ${report ? '' : `<a class="action" href="/compras?editar=${purchase.id}">Editar</a>`}${canDelete ? deletePurchaseLink(purchase.id) : ''}</div></td></tr>`).join('')}
   </tbody></table></div>` : blank('Nenhuma compra encontrada','Registre uma compra ou ajuste o período consultado.');
 }
 
-export function purchasesPage(list, url) {
+export function purchasesPage(list, url, canDelete) {
   const { date, from, to } = shoppingWeek(url.searchParams.get('dia'));
   const params = new URLSearchParams({de:from,ate:to});
   const data = purchaseData(list,params);
@@ -30,10 +44,10 @@ export function purchasesPage(list, url) {
       <a class="action" href="/relatorios?tipo=compras&amp;${e(params)}">Relatório de gastos</a></div></div>
     <form class="filters" method="get" action="/compras">${input('Selecione um dia da semana','dia',date,'type="date" required')}
       <div class="filter-actions"><button>Consultar semana</button><a class="button secondary" href="/compras">Semana atual</a></div></form>
-    ${purchaseTable(data)}</section>`;
+    ${purchaseTable(data,{canDelete})}</section>`;
 }
 
-export function purchaseEditor(list, purchase, body) {
+export function purchaseEditor(list, purchase, body, canDelete) {
   const ingredients = list('ingredientes');
   if (!ingredients.length) return `<section class="panel editor"><h2>Cadastrar insumos</h2>
     <p>Cadastre os insumos e suas unidades antes de registrar a compra.</p><a class="button" href="/ingredientes?novo=1">Novo insumo</a></section>`;
@@ -58,7 +72,7 @@ export function purchaseEditor(list, purchase, body) {
       ${input('Observação','note',body?.get('note') ?? purchase?.note,'maxlength="500"')}
       <p><strong>Total:</strong> <output id="purchase-total"></output></p>
       <div class="form-actions wide"><a class="button secondary" href="/compras">Voltar</a><button type="submit">Salvar compra</button></div>
-    </form></section>`;
+    </form>${purchase && canDelete ? `<div class="access-panel">${deletePurchaseLink(purchase.id)}</div>` : ''}</section>`;
 }
 
 export function purchaseNotes(list, purchase) {
@@ -90,7 +104,7 @@ export function purchasesReport(list, url) {
     <section class="panel report-result" id="resultado"><div class="panel-head"><div><h2>Compras registradas</h2>
       <p>${data.purchases.length} compra(s) · <strong>Total gasto ${brl(data.total)}</strong></p></div>
       ${data.purchases.length ? `<div class="links no-print"><a class="button secondary" href="/relatorios?${e(csv)}">Baixar CSV</a><button type="button" class="secondary" id="print">Imprimir / PDF</button></div>` : ''}</div>
-      ${data.error ? `<p class="notice error report-message" role="alert">${e(data.error)}</p>` : purchaseTable(data,true)}</section>`;
+      ${data.error ? `<p class="notice error report-message" role="alert">${e(data.error)}</p>` : purchaseTable(data,{report:true})}</section>`;
 }
 
 export function purchasePie(list, month, dateParams) {

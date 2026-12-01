@@ -19,7 +19,7 @@ const clock = value => text(value) && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 
 function validRecord(kind, value) {
   if (!object(value)) return false;
-  if (kind === 'compras') {
+  if (['compras','compras_excluidos'].includes(kind)) {
     return date(value.date) && text(value.supplier) && text(value.note)
       && Array.isArray(value.items) && value.items.length > 0 && value.items.length <= 60
       && value.items.every(item => object(item) && integer(item.ingredientId) && text(item.name) && units.includes(item.unit)
@@ -90,7 +90,7 @@ export function validBackup(snapshot) {
     ids.add(row.id);
     if (row.kind === 'clientes') customerIds.add(row.id);
     if (row.kind === 'ingredientes') ingredientIds.add(row.id);
-    if (row.kind === 'compras') purchaseIds.add(row.id);
+    if (['compras','compras_excluidos'].includes(row.kind)) purchaseIds.add(row.id);
     if (row.kind === 'usuarios') {
       if (emails.has(row.value.email)) return false;
       emails.add(row.value.email);
@@ -100,7 +100,7 @@ export function validBackup(snapshot) {
   if (!admin || snapshot.records.some(row => ['pedidos','pedidos_excluidos','orcamentos'].includes(row.kind) && !customerIds.has(row.value.customerId))) return false;
   if (snapshot.records.some(row => ['catalogo','catalogo_excluidos'].includes(row.kind)
     && row.value.recipe?.ingredients.some(item => !ingredientIds.has(item.id)))) return false;
-  if (snapshot.records.some(row => (row.kind === 'compras' && row.value.items.some(item => !ingredientIds.has(item.ingredientId)))
+  if (snapshot.records.some(row => (['compras','compras_excluidos'].includes(row.kind) && row.value.items.some(item => !ingredientIds.has(item.ingredientId)))
     || (row.kind === 'notas_compra' && !purchaseIds.has(row.value.purchaseId)))) return false;
   for (const row of snapshot.settings) {
     if (!object(row) || !['catalog','logo','company'].includes(row.key) || keys.has(row.key) || !text(row.value)) return false;
