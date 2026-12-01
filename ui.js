@@ -1,6 +1,10 @@
+import { orderFillings } from './finance.js';
+
 export const statuses = ['Novo','Confirmado','Em produção','Pronto','Saiu para entrega','Concluído','Cancelado'];
 export const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export const brl = cents => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents / 100);
+export const fillingText = order => orderFillings(order).map(filling =>
+  filling.name + (filling.amount ? ' (+' + brl(filling.amount) + ')' : '')).join(' · ');
 export const decimal = cents => ((cents || 0) / 100).toFixed(2);
 export const dateBR = date => date ? date.split('-').reverse().join('/') : 'Sem data';
 export const option = (value, label, selected) => `<option value="${e(value)}"${String(selected ?? '') === String(value) ? ' selected' : ''}>${e(label)}</option>`;

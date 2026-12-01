@@ -3,17 +3,21 @@ const template = document.querySelector('#item-template');
 if (items) {
   const form = items.closest('form');
   const total = document.querySelector('#order-total');
+  const fillingItems = document.querySelector('#filling-items');
   const reais = new Intl.NumberFormat('pt-BR',{ style:'currency', currency:'BRL' });
   function refreshPrice() {
     if (!total) return;
-    const amount = name => Math.round(Number(form.elements[name].value.trim().replace(',','.')) * 100) || 0;
+    const cents = value => Math.round(Number(value.trim().replace(',','.')) * 100) || 0;
+    const amount = name => cents(form.elements[name].value);
     const subtotal = [...items.querySelectorAll('.item-row')].reduce((sum,row) => {
       const price = Number(row.querySelector('select').selectedOptions[0]?.dataset.price) || 0;
       const quantity = Number(row.querySelector('input').value) || 0;
       return sum + price * quantity;
     },0);
     const fee = form.elements.method.value === 'Entrega' ? amount('fee') : 0;
-    total.value = reais.format((subtotal + fee + amount('extra') - amount('discount')) / 100);
+    const fillingTotal = [...(fillingItems?.querySelectorAll('[name=fillingAmount]') || [])]
+      .reduce((sum,input) => sum + cents(input.value),0);
+    total.value = reais.format((subtotal + fee + fillingTotal + amount('extra') - amount('discount')) / 100);
   }
   const updateButtons = () => {
     for (const button of items.querySelectorAll('.remove-item')) button.disabled = items.children.length === 1;
@@ -34,6 +38,28 @@ if (items) {
     }
   });
   updateButtons();
+
+  if (fillingItems) {
+    const addFilling = document.querySelector('#add-filling');
+    const fillingTemplate = document.querySelector('#filling-template');
+    const updateFillings = () => {
+      addFilling.disabled = fillingItems.children.length >= 30;
+      refreshPrice();
+    };
+    addFilling.addEventListener('click', () => {
+      fillingItems.append(fillingTemplate.content.cloneNode(true));
+      fillingItems.lastElementChild.querySelector('input').focus();
+      updateFillings();
+    });
+    fillingItems.addEventListener('click', event => {
+      const remove = event.target.closest('[data-remove-filling]');
+      if (!remove) return;
+      remove.closest('.filling-row').remove();
+      addFilling.focus();
+      updateFillings();
+    });
+    updateFillings();
+  }
 
   const customer = document.querySelector('[name=customerId]');
   const address = document.querySelector('[name=address]');

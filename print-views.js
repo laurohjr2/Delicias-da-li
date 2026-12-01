@@ -1,9 +1,9 @@
-import { balance, orderPayments, received } from './finance.js';
-import { blank, brand, brl, dateBR, e, option, select } from './ui.js';
+import { balance, orderExtras, orderPayments, received } from './finance.js';
+import { blank, brand, brl, dateBR, e, fillingText, option, select } from './ui.js';
 
 const details = [
   ['Kit personalizado','kitName'], ['Tema','theme'], ['Fatias','slices'], ['Cores','colors'],
-  ['Dedicatória','dedication'], ['Recheio','filling'], ['Observações','notes']
+  ['Dedicatória','dedication'], ['Observações','notes']
 ];
 
 function compactOrder(order, client, company) {
@@ -16,6 +16,7 @@ function compactOrder(order, client, company) {
     <p><strong>Cliente</strong> ${e(client?.name)}${client?.phone ? ' · +' + e(client.phone) : ''}</p>
     <p><strong>${e(order.method)}</strong> ${dateBR(order.date)} às ${e(order.start)}${order.end ? ' até ' + e(order.end) : ''}
       ${order.address ? ' · ' + e(order.address) : ''}</p>
+    ${fillingText(order) ? `<p><strong>Recheios</strong> ${e(fillingText(order))}</p>` : ''}
     ${details.some(([,key]) => order[key]) ? `<ul class="compact-details">${details.filter(([,key]) => order[key]).map(([label,key]) =>
       `<li><strong>${label}</strong> ${e(order[key])}</li>`).join('')}</ul>` : ''}
     <table class="compact-items"><thead><tr><th>Item</th><th>Qtd.</th><th>Unitário</th><th>Total</th></tr></thead><tbody>
@@ -23,7 +24,7 @@ function compactOrder(order, client, company) {
     </tbody></table>
     <div class="compact-summary">
       <div>
-        <p>Itens ${brl(order.subtotal)} · Acréscimos ${brl(order.extra)} · Entrega ${brl(order.fee)} · Desconto ${brl(order.discount)}</p>
+        <p>Itens ${brl(order.subtotal)} · Acréscimos ${brl(orderExtras(order))} · Entrega ${brl(order.fee)} · Desconto ${brl(order.discount)}</p>
         ${order.expectedPayment ? `<p>Forma combinada · ${e(order.expectedPayment)}</p>` : ''}
         <p><strong>Total ${brl(order.total)}</strong> · Recebido ${brl(received(order))} · <strong>Saldo ${brl(balance(order))}</strong></p>
         ${payments.length ? `<ul class="compact-details">${payments.map(payment =>

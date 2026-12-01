@@ -12,4 +12,4 @@ export const catalog = [
   ['Salgados','Torta salgada (30 a 36 fatias)','',140]
 ];
 export const fillings = ['Chocolate','Coco','Amendoim','Doce de leite','Doce de leite com coco','Brigadeiro branco','Limão',
-  'Doce de leite com ameixa (com acréscimo)','Ninho (com acréscimo)','Nozes (com acréscimo)','Frutas (com acréscimo)'];
+  'Doce de leite com ameixa (com acréscimo)','Ninho (com acréscimo)','Nozes (com acréscimo)','Nutella','Frutas (com acréscimo)'];

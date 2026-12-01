@@ -10,6 +10,9 @@ export function isDate(value) {
 export const completionDate = order => order.completedDate || order.date;
 export const saleDate = order => order.createdDate || order.date;
 export const searchKey = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR').trim();
+export const orderFillings = order => order.fillings ?? (order.filling ? [{name:order.filling,amount:0}] : []);
+export const fillingCharges = fillings => (fillings || []).reduce((sum,filling) => sum + filling.amount,0);
+export const orderExtras = order => (order.extra || 0) + fillingCharges(order.fillings);
 export const gross = order => order.total + order.discount;
 export function orderPayments(order) {
   return [...(order.deposit > 0 ? [{ date: '', method: legacyMethod, type: 'Sinal', amount: order.deposit }] : []), ...(order.payments || [])];

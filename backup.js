@@ -53,6 +53,8 @@ function validRecord(kind, value) {
     && value.items.every(item => object(item) && integer(item.productId) && text(item.name) && integer(item.quantity) && item.quantity > 0 && integer(item.price)
       && optional(item.unitCost,integer))
     && optional(value.payments, rows => Array.isArray(rows) && rows.every(row => object(row) && date(row.date) && text(row.method) && text(row.type) && integer(row.amount)))
+    && optional(value.fillings, rows => Array.isArray(rows) && rows.length <= 30 && rows.every(row =>
+      object(row) && text(row.name) && row.name.trim() && row.name.length <= 2000 && integer(row.amount)))
     && optional(value.completedDate,date) && optional(value.createdDate,date)
     && optional(value.proof, proof => object(proof) && text(proof.recipient) && date(proof.date) && clock(proof.time)
       && text(proof.recordedBy) && optional(proof.items,strings))

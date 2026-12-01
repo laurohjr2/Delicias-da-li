@@ -87,3 +87,5 @@ Em **Pedidos**, marque os pedidos desejados e use **Imprimir selecionados em A4*
 Em **Insumos e compras → Registrar compra**, informe data, mercado, quantidade e o valor pago por insumo. Depois de salvar, use **Anexar / ver notas** para arquivar as notas da compra em PDF, PNG, JPG ou WebP de até 2 MB cada. Registre o estoque manualmente à medida que receber ou consumir insumos.
 
 Em **Relatórios → Gastos com insumos**, filtre as compras por período ou fornecedor e exporte em CSV ou PDF. Os valores exibidos correspondem aos gastos registrados. No **Dashboard**, o gráfico mostra os cinco insumos de maior gasto no mês e reúne os demais em **Outros insumos**. As compras e as notas estão incluídas no backup.
+
+Em **Pedidos** ou **Orçamentos**, use **Adicionar recheio** para incluir mais de um recheio e informe o acréscimo de cada linha. Esses valores entram no total e nas fichas. Use **Outros acréscimos** para cobranças adicionais, como decoração.

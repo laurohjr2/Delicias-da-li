@@ -2,8 +2,8 @@ import { purchaseEditor, purchaseNotes, purchasesPage, purchasesReport } from '.
 import { orderPrintCell, orderPrintControls, orderPrintHead, printOrderBatch, printOrderSheet } from './print-views.js';
 import { fillings } from './catalog.js';
 
-import { e, brl, decimal, dateBR, option, options, input, money, area, select, checkbox, blank, badge, maps, whatsapp, brand, editLink, statuses } from './ui.js';
-import { balance, completionDate, costFields, hasFullCost, orderCost, productCost, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, isDate, businessDate } from './finance.js';
+import { e, brl, decimal, fillingText, dateBR, option, options, input, money, area, select, checkbox, blank, badge, maps, whatsapp, brand, editLink, statuses } from './ui.js';
+import { balance, completionDate, costFields, hasFullCost, orderCost, orderExtras, orderFillings, productCost, received, orderPayments, paymentMethods, paymentTypes, matchesOrder, searchKey, within, isDate, businessDate } from './finance.js';
 import { agenda, backupPanel, orderMessages } from './operation-views.js';
 import { can, loyaltyBalance, permissionFields } from './operations.js';
 import { lossReasons } from './sales-tools.js';
@@ -194,6 +194,23 @@ function paymentEditor(order) {
   </fieldset>`;
 }
 
+function fillingEditor(order) {
+  const saved = orderFillings(order);
+  const row = (filling = {}) => `<div class="filling-row">
+    ${input('Recheio','fillingName',filling.name,'list="filling-options" maxlength="2000" placeholder="Ex.: Nozes"')}
+    ${input('Acréscimo (R$)','fillingAmount',filling.rawAmount ?? decimal(filling.amount),'inputmode="decimal"')}
+    <button type="button" class="action danger" data-remove-filling aria-label="Remover recheio">×</button></div>`;
+  return `<fieldset class="wide"><legend>Recheios</legend>
+    <input type="hidden" name="fillingsForm" value="1">
+    <datalist id="filling-options">${fillings.map(value => option(value,value)).join('')}</datalist>
+    <div id="filling-items">${(saved.length ? saved : [{}]).map(row).join('')}</div>
+    <template id="filling-template">${row()}</template>
+    <button type="button" class="secondary" id="add-filling">+ Adicionar recheio</button>
+    <small>Informe o valor adicional de cada recheio. Use R$ 0,00 para um recheio sem acréscimo.</small>
+    ${order.filling && order.extra > 0 ? `<small>Este pedido já tem ${brl(order.extra)} em outros acréscimos. Se transferir um valor para um recheio, ajuste o campo de outros acréscimos para evitar duplicidade.</small>` : ''}
+  </fieldset>`;
+}
+
 function orderEditor(list, get, order, page, user, kitBuilder = false) {
   const quote = page === 'orcamentos';
   if (quote && order.status === 'Convertido') return `<section class="panel editor"><h2>Orçamento convertido</h2>
@@ -237,9 +254,8 @@ function orderEditor(list, get, order, page, user, kitBuilder = false) {
       ${kitBuilder ? '<p class="muted">Escolha o tamanho do bolo no catálogo e adicione doces, salgados ou extras na quantidade desejada. Configure o recheio no campo abaixo.</p>' : ''}<div id="items">${rows.map(itemRow).join('')}</div>
       <template id="item-template">${itemRow({quantity:1})}</template><button type="button" class="secondary" id="add-item">+ Adicionar item</button></fieldset>` +
     input('Tema','theme',order.theme) + input('Fatias','slices',order.slices) + input('Cores','colors',order.colors) +
-    input('Dedicatória','dedication',order.dedication) + input('Recheio(s)','filling',order.filling,'list="fillings"') +
-    `<datalist id="fillings">${fillings.map(f => option(f,f)).join('')}</datalist>` + area('Observações','notes',order.notes) +
-    money('Acréscimos (R$)','extra',order.extra) + money('Taxa de entrega (R$)','fee',order.fee) +
+    input('Dedicatória','dedication',order.dedication) + fillingEditor(order) + area('Observações','notes',order.notes) +
+    money('Outros acréscimos (R$)','extra',order.extra) + money('Taxa de entrega (R$)','fee',order.fee) +
     money('Desconto (R$)','discount',order.discount) +
     '<div class="notice wide" id="order-preview" aria-live="polite"><strong>Total estimado:</strong> <output id="order-total"></output></div>' +
     select('Forma de pagamento combinada','expectedPayment',options(paymentMethods,order.expectedPayment,'A definir')) +
@@ -315,15 +331,15 @@ function receipt(list, get, url, company, user) {
     <h3>Cliente · ${e(customer?.name)} · +${e(customer?.phone)}</h3>
     ${orders.map(o => `<article class="receipt-order"><h3>Pedido #${o.id} · ${dateBR(o.date)} às ${e(o.start)}${o.end ? ' até ' + e(o.end) : ''}</h3>
       <p>${e(o.method)}${o.address ? ' · ' + e(o.address) : ''}</p>
-      ${[['Kit personalizado',o.kitName],['Tema',o.theme],['Fatias',o.slices],['Cores',o.colors],['Dedicatória',o.dedication],['Recheio',o.filling],['Observações',o.notes]].filter(([,value]) => value).map(([label,value]) => `<p><strong>${label}</strong> · ${e(value)}</p>`).join('')}
+      ${[['Kit personalizado',o.kitName],['Tema',o.theme],['Fatias',o.slices],['Cores',o.colors],['Dedicatória',o.dedication],['Recheios',fillingText(o)],['Observações',o.notes]].filter(([,value]) => value).map(([label,value]) => `<p><strong>${label}</strong> · ${e(value)}</p>`).join('')}
       <table><thead><tr><th>Item</th><th>Qtd.</th><th>Unitário</th><th>Total</th></tr></thead><tbody>
       ${o.items.map(i => `<tr><td>${e(i.name)}</td><td>${i.quantity}</td><td>${brl(i.price)}</td><td>${brl(i.price*i.quantity)}</td></tr>`).join('')}</tbody></table>
-      <p>Acréscimos ${brl(o.extra)} · Taxa ${brl(o.fee)} · Desconto ${brl(o.discount)} · <strong>Total ${brl(o.total)}</strong></p>
+      <p>Acréscimos ${brl(orderExtras(o))} · Taxa ${brl(o.fee)} · Desconto ${brl(o.discount)} · <strong>Total ${brl(o.total)}</strong></p>
       ${o.expectedPayment ? `<p><strong>Forma combinada:</strong> ${e(o.expectedPayment)}</p>` : ''}
       ${orderPayments(o).length ? `<h4>Pagamentos registrados</h4><ul class="receipt-payments">${orderPayments(o).map(payment =>
         `<li>${dateBR(payment.date)} · ${e(payment.type)} · ${e(payment.method)} · <strong>${brl(payment.amount)}</strong></li>`).join('')}</ul>` : ''}
       <p>Recebido ${brl(received(o))} · <strong>Saldo ${brl(balance(o))}</strong></p></article>`).join('')}
-    <h3>Resumo financeiro</h3><p>Itens ${sum('subtotal')} · Acréscimos ${sum('extra')} · Entregas ${sum('fee')} · Descontos ${sum('discount')}</p>
+    <h3>Resumo financeiro</h3><p>Itens ${sum('subtotal')} · Acréscimos ${brl(orders.reduce((total,o) => total+orderExtras(o),0))} · Entregas ${sum('fee')} · Descontos ${sum('discount')}</p>
     <p>Total ${sum('total')} · Recebido ${brl(orders.reduce((sum,o) => sum+received(o),0))} ·
     <strong>Restante ${brl(orders.reduce((sum,o) => sum+balance(o),0))}</strong></p>
     ${company.showPix && (company.pixQr || company.pixKey) ? `<div class="pix-info">
@@ -453,6 +469,10 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
         record.permissions = Object.fromEntries(Object.keys(permissionFields).map(key => [key,body.has(key)]));
       }
       if (['pedidos','orcamentos'].includes(page)) {
+        if (body.has('fillingsForm')) {
+          const amounts = body.getAll('fillingAmount');
+          record.fillings = body.getAll('fillingName').slice(0,30).map((name,index) => ({name,rawAmount:amounts[index]}));
+        }
         if (body.has('deliveryCost')) record.deliveryCost = body.get('deliveryCost') ? Math.round(Number(body.get('deliveryCost').replace(',','.')) * 100) : null;
         const methods = body.getAll('paymentMethod');
         const types = body.getAll('paymentType');

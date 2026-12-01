@@ -10,7 +10,7 @@ import { catalog } from './catalog.js';
 import { render, statuses } from './views.js';
 import { alertSummary, can, currentBusinessTime, loyaltyBalance, permissionFields } from './operations.js';
 import { exportBackup, maxBackup, previousBackup, restoreBackup, validBackup } from './backup.js';
-import { businessDate, completionDate, costFields, isDate, productCost, searchKey, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
+import { businessDate, completionDate, costFields, fillingCharges, isDate, productCost, searchKey, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
 
 const directory = process.env.DATA_DIR || 'data';
 mkdirSync(directory, { recursive: true });
@@ -102,6 +102,18 @@ function parseMoney(raw) {
   const value = (raw || '0').trim().replace(',', '.');
   must(/^\d{1,7}(\.\d{1,2})?$/.test(value), 'Informe valores válidos em reais.');
   return Math.round(Number(value) * 100);
+}
+function parseFillings(body) {
+  const names = body.getAll('fillingName');
+  const amounts = body.getAll('fillingAmount');
+  must(names.length === amounts.length && names.length <= 30, 'Confira os recheios informados.');
+  return names.flatMap((raw,index) => {
+    const name = raw.trim();
+    const amount = parseMoney(amounts[index].trim());
+    if (!name && !amount) return [];
+    must(name && name.length <= 2000, 'Informe o nome de cada recheio com acréscimo.');
+    return [{name,amount}];
+  });
 }
 function parsePayments(body) {
   const dates = body.getAll('paymentDate');
@@ -259,7 +271,10 @@ function writeRecord(page, body, user) {
     must(!expectedPayment || paymentMethods.includes(expectedPayment), 'Selecione uma forma de pagamento válida.');
     const payments = editPayments ? parsePayments(body) : (existing?.payments || []);
     const paid = payments.reduce((sum, payment) => sum + payment.amount, deposit);
-    const total = subtotal + extra + fee - discount;
+    const structured = body.has('fillingsForm');
+    const fillings = structured ? parseFillings(body) : existing?.fillings;
+    const filling = structured ? '' : body.has('filling') ? str('filling') : existing?.filling || '';
+    const total = subtotal + extra + fillingCharges(fillings) + fee - discount;
     must(total >= 0 && paid <= total, 'O desconto e os pagamentos precisam respeitar o total do pedido.');
     const today = businessDate();
     const completedDate = status !== 'Concluído' ? null
@@ -273,7 +288,7 @@ function writeRecord(page, body, user) {
       : body.has('deliveryCost') ? (str('deliveryCost') ? money('deliveryCost') : null) : existing?.deliveryCost ?? null;
     value = { customerId: customer.id, ...dates, address: method === 'Entrega' ? address : '', method, status, items,
       theme: str('theme'), slices: str('slices'), colors: str('colors'), dedication: str('dedication'),
-      filling: str('filling'), notes: str('notes'), extra, fee, deposit, discount, subtotal, total, expectedPayment, payments,
+      filling, fillings, notes: str('notes'), extra, fee, deposit, discount, subtotal, total, expectedPayment, payments,
       ...references, approval, approvalDate: approval === 'Aprovada' ? existing?.approvalDate || today : null, deliveryCost,
       kitName, lossReason, lossNote: lossReason ? str('lossNote',500) : '', proof: existing?.proof,
       completedDate, createdDate: existing ? (existing.createdDate || existing.date) : today };

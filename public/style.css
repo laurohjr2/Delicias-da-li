@@ -429,3 +429,11 @@ meter::-moz-meter-bar { background: var(--meter-fill); border-radius: .5rem; }
   .purchase-pie { grid-template-columns: 1fr; }
   .purchase-pie canvas { max-width: 160px; justify-self: center; }
 }
+
+.filling-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(105px,175px) auto; align-items: end; gap: .6rem; margin-bottom: .6rem; }
+.filling-row button { min-height: 42px; min-width: 40px; }
+#add-filling + small { margin-top: .45rem; }
+@media (max-width: 420px) {
+  .filling-row { grid-template-columns: minmax(0,1fr) auto; }
+  .filling-row > label:first-child { grid-column: 1 / -1; }
+}
