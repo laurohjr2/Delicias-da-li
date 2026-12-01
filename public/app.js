@@ -292,3 +292,85 @@ if (orderPrintForm) {
   window.addEventListener('pageshow',refresh);
   refresh();
 }
+
+const purchaseItems = document.querySelector('#purchase-items');
+if (purchaseItems) {
+  const add = document.querySelector('#add-purchase');
+  const template = document.querySelector('#purchase-template');
+  const total = document.querySelector('#purchase-total');
+  const money = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+  function refreshPurchase() {
+    const rows = [...purchaseItems.children];
+    add.disabled = rows.length >= 60;
+    for (const row of rows) row.querySelector('[data-remove-purchase]').disabled = rows.length === 1;
+    const cents = rows.reduce((sum,row) => sum + (Math.round(Number(row.querySelector('[name=amount]').value.replace(',','.')) * 100) || 0),0);
+    total.value = money.format(cents / 100);
+  }
+  add.addEventListener('click',() => {
+    purchaseItems.append(template.content.cloneNode(true));
+    purchaseItems.lastElementChild.querySelector('select').focus();
+    refreshPurchase();
+  });
+  purchaseItems.addEventListener('click',event => {
+    const remove = event.target.closest('[data-remove-purchase]');
+    if (!remove) return;
+    remove.closest('.purchase-row').remove();
+    add.focus();
+    refreshPurchase();
+  });
+  purchaseItems.addEventListener('input',refreshPurchase);
+  refreshPurchase();
+}
+
+const noteFile = document.querySelector('#purchase-note-file');
+if (noteFile) {
+  const form = noteFile.form;
+  const types = { pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp' };
+  let reader;
+  noteFile.addEventListener('change',() => {
+    reader?.abort();
+    form.elements.fileData.value = '';
+    noteFile.setCustomValidity('');
+    const file = noteFile.files[0];
+    if (!file) return;
+    const type = types[file.name.split('.').pop().toLowerCase()];
+    if (!type || file.size > 2 * 1024 * 1024) {
+      noteFile.setCustomValidity('Escolha PDF, PNG, JPG ou WebP de até 2 MB.');
+      noteFile.reportValidity();
+      return;
+    }
+    const pending = new FileReader();
+    reader = pending;
+    noteFile.setCustomValidity('Aguarde a leitura da nota.');
+    pending.addEventListener('load',() => {
+      form.elements.fileName.value = file.name;
+      form.elements.fileType.value = type;
+      form.elements.fileData.value = String(pending.result).split(',')[1];
+      noteFile.setCustomValidity('');
+    });
+    pending.addEventListener('error',() => noteFile.setCustomValidity('Selecione o arquivo novamente.'));
+    pending.readAsDataURL(file);
+  });
+}
+
+const pie = document.querySelector('#purchase-pie-chart');
+if (pie) {
+  const entries = [...document.querySelectorAll('.purchase-pie-legend [data-amount]')];
+  const total = entries.reduce((sum,entry) => sum + Number(entry.dataset.amount),0);
+  const context = pie.getContext('2d');
+  let angle = -Math.PI / 2;
+  if (context && total > 0) {
+    const center = pie.width / 2;
+    for (const entry of entries) {
+      const nextAngle = angle + 2 * Math.PI * Number(entry.dataset.amount) / total;
+      context.beginPath();
+      context.moveTo(center,center);
+      context.arc(center,center,center - 2,angle,nextAngle);
+      context.closePath();
+      context.fillStyle = entry.dataset.color;
+      context.fill();
+      entry.style.setProperty('--pie-color',entry.dataset.color);
+      angle = nextAngle;
+    }
+  }
+}

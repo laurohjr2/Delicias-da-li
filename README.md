@@ -61,7 +61,7 @@ Use Node.js 24 ou superior. Execute `npm start` e abra http://localhost:3001. O 
 - Em **Orçamentos**, cadastre a cotação e use **Enviar orçamento** para abrir uma mensagem pronta no WhatsApp. Após aprovação, use **Converter em pedido**. Os preços cotados e os detalhes da festa são reaproveitados. Em **Pedidos**, os atalhos **Enviar confirmação** e **Cobrar saldo** abrem mensagens para revisão no WhatsApp.
 - Em **Kits e produtos**, os custos por unidade podem incluir ingredientes, embalagem e mão de obra. Novos itens de pedidos e orçamentos guardam o custo cadastrado naquele momento. Informe o custo da entrega no pedido para calcular a margem estimada em pedidos de entrega. Preencha zero quando a entrega não tiver custo. O relatório identifica os pedidos com custos completos e a margem é uma estimativa.
 - Na edição do pedido ou do orçamento, use **Referências e aprovação do tema** para guardar até duas imagens e registrar a aprovação informada pelo cliente.
-- Em **Configurações**, defina quantas compras concluídas valem um benefício de fidelidade. Em **Fidelidade**, registre o benefício utilizado e consulte o histórico de resgates. Alterar a meta recalcula os benefícios disponíveis. Descontos são lançados no pedido.
+- Em **Configurações**, defina quantas compras concluídas valem um benefício de fidelidade. No cartão do cliente, abra **Fidelidade** e registre o benefício utilizado e consulte o histórico de resgates. Alterar a meta recalcula os benefícios disponíveis. Descontos são lançados no pedido.
 - Em **Usuários**, o administrador pode ajustar, por operador, a edição do catálogo, o registro de pagamentos e o acesso ao dashboard financeiro e aos relatórios.
 
 ## Backup e transferência para outro computador
@@ -70,7 +70,7 @@ Em **Configurações → Backup e restauração**, use **Baixar backup**. Guarde
 
 ## Lista de compras e vendas
 
-- Em **Lista de compras → Estoque de ingredientes**, cadastre cada ingrediente na unidade que será usada nas receitas e informe o estoque disponível. Em **Kits e produtos**, edite o produto e cadastre o rendimento do lote em unidades de venda e os ingredientes usados nesse lote. A lista soma o que os pedidos ativos da semana exigem, desconta o estoque informado e mostra os itens que ainda precisam de receita. Atualize o estoque manualmente.
+- Em **Insumos e compras → Estoque de insumos**, cadastre cada ingrediente na unidade que será usada nas receitas e informe o estoque disponível. Em **Kits e produtos**, edite o produto e cadastre o rendimento do lote em unidades de venda e os ingredientes usados nesse lote. Em **Planejar lista de compras**, a lista soma o que os pedidos ativos da semana exigem, desconta o estoque informado e mostra os itens que ainda precisam de receita. Atualize o estoque manualmente.
 - Em **Orçamentos → Monte seu kit**, escolha os itens e quantidades do catálogo, informe o recheio e confira o total. A conversão conserva a composição, as personalizações e os preços do orçamento.
 - Para registrar uma perda, edite o orçamento, marque **Recusado** e selecione o motivo. Em **Relatórios → Orçamentos perdidos**, filtre por data de criação, status ou motivo e exporte CSV ou PDF. A taxa de conversão compara os convertidos aos decididos, que são os convertidos e recusados.
 - Em **Pedidos** ou **Agenda**, use **Registrar recebimento** e informe quem recebeu, a data e o horário reais. O registro conclui o pedido e gera um comprovante que pode ser impresso ou salvo em PDF.
@@ -83,3 +83,7 @@ Em **Kits e produtos**, administradores podem confirmar a exclusão de um item. 
 Na ficha de um pedido, use **Impressão A5** para uma ficha compacta em papel A5, no layout Paisagem. Em **2 fichas em A4**, escolha um segundo pedido ou repita o primeiro, atualize a prévia e imprima em A4, no layout Retrato, com uma página por folha. Desative os cabeçalhos e rodapés do navegador. Fichas extensas podem ocupar páginas adicionais.
 
 Em **Pedidos**, marque os pedidos desejados e use **Imprimir selecionados em A4**. A prévia agrupa dois pedidos diferentes por folha, com uma ficha na última folha se a quantidade for ímpar. Em **Clientes → Histórico de pedidos**, consulte os pedidos de todos os meses daquele cliente, filtre por data agendada ou status e imprima a seleção em A4.
+
+Em **Insumos e compras → Registrar compra**, informe data, mercado, quantidade e o valor pago por insumo. Depois de salvar, use **Anexar / ver notas** para arquivar as notas da compra em PDF, PNG, JPG ou WebP de até 2 MB cada. Registre o estoque manualmente à medida que receber ou consumir insumos.
+
+Em **Relatórios → Gastos com insumos**, filtre as compras por período ou fornecedor e exporte em CSV ou PDF. Os valores exibidos correspondem aos gastos registrados. No **Dashboard**, o gráfico mostra os cinco insumos de maior gasto no mês e reúne os demais em **Outros insumos**. As compras e as notas estão incluídas no backup.

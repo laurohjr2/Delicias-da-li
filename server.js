@@ -1,3 +1,4 @@
+import { purchaseCsv, purchaseData, receiptBytes } from './purchase-tools.js';
 import { lossReasons, quoteReport, units } from './sales-tools.js';
 import { lostQuotesCsv } from './sales-views.js';
 import { createServer } from 'node:http';
@@ -27,7 +28,10 @@ db.exec(`
 const getSetting = key => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value;
 const setting = (key, value) => db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run(key, value);
 const decode = row => row && { ...JSON.parse(row.value), id: row.id };
-const list = kind => db.prepare('SELECT id,value FROM records WHERE kind=? ORDER BY id').all(kind).map(decode);
+const noteMetadata = db.prepare(`SELECT id, json_object(
+  'purchaseId',json_extract(value,'$.purchaseId'), 'name',json_extract(value,'$.name')) AS value
+  FROM records WHERE kind='notas_compra' ORDER BY id`);
+const list = kind => kind === 'notas_compra' ? noteMetadata.all().map(decode) : db.prepare('SELECT id,value FROM records WHERE kind=? ORDER BY id').all(kind).map(decode);
 const get = (kind, id) => decode(db.prepare('SELECT id,value FROM records WHERE kind=? AND id=?').get(kind, id));
 const scheduledOrders = db.prepare(`
   SELECT json_extract(value,'$.status') AS status, json_extract(value,'$.date') AS date,
@@ -138,6 +142,42 @@ function parseRecipe(body) {
   must(Number.isInteger(yieldCount) && yieldCount >= 1 && yieldCount <= 99999, 'Informe quantas unidades de venda a receita rende.');
   return { yield:yieldCount, ingredients };
 }
+function savePurchase(body) {
+  const { str } = fields(body);
+  const id = Number(str('id',20));
+  const existing = id ? get('compras',id) : null;
+  must(!id || existing, 'Compra não encontrada.');
+  const date = str('date',10);
+  const supplier = str('supplier',120);
+  must(supplier && isDate(date) && date <= businessDate(), 'Informe a data da compra e o mercado ou fornecedor.');
+  const ids = body.getAll('ingredient');
+  const quantities = body.getAll('quantity');
+  const amounts = body.getAll('amount');
+  must(ids.length > 0 && ids.length <= 60 && quantities.length === ids.length && amounts.length === ids.length,
+    'Adicione de 1 a 60 insumos com quantidade e valor.');
+  const items = ids.map((raw,index) => {
+    const ingredient = get('ingredientes',Number(raw));
+    must(ingredient && amounts[index].trim(), 'Selecione o insumo e informe o valor pago.');
+    const quantity = parseMeasure(quantities[index]);
+    must(quantity > 0, 'A quantidade comprada precisa ser maior que zero.');
+    const prior = existing?.items.find(item => item.ingredientId === ingredient.id);
+    return { ingredientId:ingredient.id, name:prior?.name || ingredient.name, unit:ingredient.unit, quantity, amount:parseMoney(amounts[index]) };
+  });
+  return save('compras',{date,supplier,items,note:str('note',500),total:items.reduce((sum,item) => sum + item.amount,0)},id);
+}
+
+function attachPurchaseNote(body) {
+  const { str } = fields(body);
+  const purchase = get('compras',Number(str('id',20)));
+  must(purchase, 'Compra não encontrada.');
+  const name = str('fileName',180).replace(/[\u0000-\u001f\u007f/\\]/g,'_');
+  const type = str('fileType',40);
+  const data = body.get('fileData') || '';
+  must(name && receiptBytes(type,data), 'Selecione uma nota válida em PDF, PNG, JPG ou WebP de até 2 MB.');
+  save('notas_compra',{purchaseId:purchase.id,name,type,data});
+  return purchase.id;
+}
+
 function writeRecord(page, body, user) {
   const { str, money } = fields(body);
   const id = Number(str('id'));
@@ -352,7 +392,8 @@ const server = createServer(async (req, res) => {
   if (authorized && ['catalogo','ingredientes'].includes(page) && req.method === 'POST' && !can(user,'prices')) {
     return send('text/plain', 'Acesso restrito.', 403);
   }
-  const financeOnly = ['dashboard','relatorios'].includes(page);
+  const financeOnly = ['dashboard','relatorios','nota-compra'].includes(page)
+    || (page === 'compras' && req.method === 'POST');
   if (authorized && financeOnly && !can(user,'finance')) {
     return route ? send('text/plain', 'Acesso restrito.', 403) : redirect('/agenda');
   }
@@ -382,7 +423,8 @@ const server = createServer(async (req, res) => {
         res.setHeader('Set-Cookie', 'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
         return send('application/json; charset=utf-8', JSON.stringify({ message:'Backup restaurado. Entre com uma conta do backup.' }));
       }
-      body = await form(req, ['configuracoes','pedidos','orcamentos'].includes(page) ? 4200000 : undefined);
+      body = await form(req, page === 'compras' && url.searchParams.has('notas') ? 8500000
+        : ['configuracoes','pedidos','orcamentos'].includes(page) ? 4200000 : undefined);
       user = currentUser();
       authorized = user?.active;
       if (page === 'login') {
@@ -408,6 +450,7 @@ const server = createServer(async (req, res) => {
         res.setHeader('Set-Cookie', 'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
         return redirect('/login');
       }
+      if (financeOnly && !can(user,'finance')) return send('text/plain','Acesso restrito.',403);
       if (adminOnly && user.role !== 'admin') return send('text/plain', 'Acesso restrito.', 403);
       if (['catalogo','ingredientes'].includes(page) && !can(user,'prices')) return send('text/plain', 'Acesso restrito.', 403);
       if (['pedidos','catalogo'].includes(page) && body.get('action') === 'excluir') {
@@ -420,7 +463,20 @@ const server = createServer(async (req, res) => {
       if (page === 'pedidos' && body.get('action') === 'comprovante') return redirect('/pedidos?comprovante=' + recordProof(body,user) + '&salvo=1');
       if (page === 'configuracoes') saveCompany(body);
       else if (page === 'orcamentos' && body.get('action') === 'converter') return redirect('/pedidos?editar=' + convertQuote(body) + '&salvo=1');
-      else if (page === 'fidelidade') redeemLoyalty(body);
+      else if (page === 'compras') {
+        if (body.get('action') === 'anexar') return redirect('/compras?notas=' + attachPurchaseNote(body) + '&salvo=1');
+        return redirect('/compras?notas=' + savePurchase(body) + '&salvo=1');
+      }
+      else if (page === 'fidelidade' || (page === 'clientes' && body.get('action') === 'resgatar')) {
+        redeemLoyalty(body);
+        return redirect('/clientes?fidelidade=' + Number(body.get('id')) + '&salvo=1');
+      }
+      else if (page === 'clientes' && body.get('action') === 'ativar-fidelidade') {
+        const customer = get('clientes',Number(body.get('id')));
+        must(customer, 'Cliente não encontrado.');
+        save('clientes',{...customer,loyalty:true},customer.id);
+        return redirect('/clientes?fidelidade=' + customer.id + '&salvo=1');
+      }
       else if (page === 'usuarios' && body.has('action')) setUserActivity(body, user);
       else if (['pedidos','clientes','catalogo','usuarios','orcamentos','ingredientes'].includes(page)) writeRecord(page, body, user);
       else return send('text/plain', 'Página não encontrada.', 404);
@@ -447,8 +503,26 @@ const server = createServer(async (req, res) => {
     if (['pedidos','catalogo'].includes(page) && url.searchParams.has('excluir') && user.role !== 'admin') {
       return send('text/plain', 'Acesso restrito.', 403);
     }
+    if (page === 'fidelidade') return redirect('/clientes');
+    if (page === 'compras' && !can(user,'finance') && ['notas','novo','editar'].some(key => url.searchParams.has(key))) {
+      return send('text/plain','Acesso restrito.',403);
+    }
+    if (page === 'nota-compra') {
+      const note = get('notas_compra',Number(url.searchParams.get('id')));
+      const bytes = note && receiptBytes(note.type,note.data);
+      if (!bytes || !get('compras',note.purchaseId)) return send('text/plain; charset=utf-8','Nota não encontrada.',404);
+      const filename = encodeURIComponent(note.name.toWellFormed()).replace(/[!'()*]/g,char => '%' + char.charCodeAt(0).toString(16));
+      res.setHeader('Content-Disposition',`inline; filename*=UTF-8''${filename}`);
+      return send(note.type,bytes);
+    }
     if (route === 'marca') return redirect('/configuracoes');
     if (page === 'relatorios' && url.searchParams.get('formato') === 'csv') {
+      if (url.searchParams.get('tipo') === 'compras') {
+        const data = purchaseData(list,url.searchParams);
+        if (data.error) return display(undefined,400);
+        res.setHeader('Content-Disposition', 'attachment; filename="delicias-gastos-insumos.csv"');
+        return send('text/csv; charset=utf-8',purchaseCsv(data));
+      }
       if (url.searchParams.get('tipo') === 'orcamentos') {
         const data = quoteReport(list,url.searchParams);
         if (data.error) return display(undefined,400);

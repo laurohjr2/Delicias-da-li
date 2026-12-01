@@ -4,13 +4,14 @@ import { badge, blank, brand, brl, dateBR, e, editLink, input, option, options, 
 
 const quantity = value => new Intl.NumberFormat('pt-BR', { maximumFractionDigits:3 }).format(value);
 
-export function shoppingPage(list, url) {
+export function shoppingPage(list, url, canSeePurchases) {
   const data = shoppingData(list,url.searchParams.get('dia'));
-  return `<section class="panel receipt"><div class="panel-head"><div><h2>Semana de ${dateBR(data.from)} a ${dateBR(data.to)}</h2>
+  return `<section class="panel receipt"><div class="panel-head"><div><h2>Planejamento · Semana de ${dateBR(data.from)} a ${dateBR(data.to)}</h2>
     <p>${data.orders.length} pedido(s) confirmado(s) ou em produção, pronto(s) ou em entrega.</p></div>
-    <div class="links no-print print"><a class="button secondary" href="/ingredientes">Estoque de ingredientes</a><button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div>
-    <form class="filters no-print" method="get" action="/compras">${input('Selecione um dia da semana','dia',data.date,'type="date" required')}
-    <div class="filter-actions"><button>Consultar semana</button><a class="button secondary" href="/compras">Semana atual</a></div></form>
+    <div class="links no-print print">${canSeePurchases ? '<a class="action" href="/compras">Compras registradas</a>' : ''}
+    <a class="button secondary" href="/ingredientes">Estoque de insumos</a><button type="button" class="secondary" id="print">Imprimir / PDF</button></div></div>
+    <form class="filters no-print" method="get" action="/compras"><input type="hidden" name="aba" value="planejamento">${input('Selecione um dia da semana','dia',data.date,'type="date" required')}
+    <div class="filter-actions"><button>Consultar semana</button><a class="button secondary" href="/compras?aba=planejamento">Semana atual</a></div></form>
     <p class="report-note muted">A comprar = necessidade das receitas menos o estoque informado. Atualize o estoque após comprar ou consumir ingredientes.</p>
     ${data.missing.size ? `<div class="notice report-message"><strong>Itens sem receita cadastrada</strong>
       <ul>${[...data.missing].map(([name,amount]) => `<li>${amount} × ${e(name)}</li>`).join('')}</ul></div>` : ''}
@@ -22,7 +23,7 @@ export function shoppingPage(list, url) {
 
 export function ingredientList(list, canEdit) {
   const entries = list('ingredientes');
-  return `<section class="panel"><div class="panel-head"><h2>Estoque de ingredientes</h2><a class="action" href="/compras">Lista de compras</a></div>
+  return `<section class="panel"><div class="panel-head"><h2>Estoque de insumos</h2><a class="action" href="/compras">Insumos e compras</a></div>
     ${entries.length ? `<div class="table-scroll"><table><thead><tr><th>Ingrediente</th><th>Estoque</th><th>Ações</th></tr></thead><tbody>
     ${entries.map(item => `<tr><td>${e(item.name)}</td><td>${quantity(item.stock)} ${e(item.unit)}</td><td>${canEdit ? editLink('ingredientes',item.id) : '—'}</td></tr>`).join('')}</tbody></table></div>` :
     blank('Nenhum ingrediente cadastrado','Cadastre os ingredientes antes de montar suas receitas.')}</section>`;

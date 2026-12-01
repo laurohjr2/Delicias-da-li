@@ -1,3 +1,4 @@
+import { purchasePie } from './purchase-views.js';
 import { balance, billable, businessDate, gross, hasFullCost, orderCost, legacyMethod, monthData, orderPayments, paymentMethods, received, reportData, reportTotals } from './finance.js';
 import { badge, blank, brl, dateBR, e, input, option, options, select, statuses } from './ui.js';
 
@@ -60,6 +61,7 @@ export function dashboard(list, url) {
         `<li><span>${e(method)}</span><strong>${brl(amount)}</strong></li>`).join('')}</ul>` : '<p class="insight-empty">Sem pagamentos datados neste mês.</p>')}
       ${rank('Produtos mais vendidos', data.products.length ? `<ol class="rank-list">${data.products.map(product =>
         `<li><span>${e(product.name)}<small>${brl(product.value)} em itens</small></span><strong>${product.quantity} un.</strong></li>`).join('')}</ol>` : '<p class="insight-empty">Os produtos aparecem conforme as vendas são registradas.</p>')}
+      ${purchasePie(list,month,dateParams)}
       ${rank('Agenda do mês', data.agenda.length ? `<ul class="rank-list">${[...data.agenda].sort((a,b) => (a.date+a.start).localeCompare(b.date+b.start)).slice(0,5).map(order =>
         `<li><a class="text-link" href="/pedidos?ficha=${order.id}">#${order.id} · ${dateBR(order.date)} às ${e(order.start)}</a>${badge(order.status)}</li>`).join('')}</ul>` : '<p class="insight-empty">Sem entregas ou retiradas agendadas para o mês.</p>')}
     </div>`;
@@ -79,7 +81,8 @@ export function reports(list, url, company) {
   const to = url.searchParams.get('ate');
   const period = from && to ? `${dateBR(from)} a ${dateBR(to)}`
     : from ? `Desde ${dateBR(from)}` : to ? `Até ${dateBR(to)}` : 'Todo o período';
-  return `<section class="panel report-controls no-print"><div class="panel-head"><h2>Filtros do relatório</h2><a class="action" href="/relatorios?tipo=orcamentos">Orçamentos perdidos</a></div>
+  return `<section class="panel report-controls no-print"><div class="panel-head"><h2>Filtros do relatório</h2><div class="links"><a class="action" href="/relatorios?tipo=orcamentos">Orçamentos perdidos</a>
+    <a class="action" href="/relatorios?tipo=compras">Gastos com insumos</a></div></div>
     ${orderFilters(url.searchParams,'relatorios')}</section>
     <section class="panel report-result" id="resultado" aria-labelledby="report-title">
     ${data.error ? `<p class="notice error report-message" role="alert">${e(data.error)}</p>` :

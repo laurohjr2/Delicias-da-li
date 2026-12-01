@@ -1,3 +1,4 @@
+import { receiptBytes } from './purchase-tools.js';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDate } from './finance.js';
@@ -18,6 +19,16 @@ const clock = value => text(value) && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 
 function validRecord(kind, value) {
   if (!object(value)) return false;
+  if (kind === 'compras') {
+    return date(value.date) && text(value.supplier) && text(value.note)
+      && Array.isArray(value.items) && value.items.length > 0 && value.items.length <= 60
+      && value.items.every(item => object(item) && integer(item.ingredientId) && text(item.name) && units.includes(item.unit)
+        && measure(item.quantity) && item.quantity > 0 && integer(item.amount))
+      && integer(value.total) && value.total === value.items.reduce((sum,item) => sum + item.amount,0);
+  }
+  if (kind === 'notas_compra') {
+    return integer(value.purchaseId) && text(value.name) && Boolean(receiptBytes(value.type,value.data));
+  }
   if (kind === 'clientes') {
     return text(value.name) && /^55\d{10,11}$/.test(value.phone) && strings(value.addresses)
       && optional(value.loyaltyHistory, rows => Array.isArray(rows) && rows.every(row => object(row) && date(row.date) && text(row.note)));
@@ -68,6 +79,7 @@ export function validBackup(snapshot) {
   const ids = new Set();
   const customerIds = new Set();
   const ingredientIds = new Set();
+  const purchaseIds = new Set();
   const emails = new Set();
   const keys = new Set();
   let admin = false;
@@ -76,6 +88,7 @@ export function validBackup(snapshot) {
     ids.add(row.id);
     if (row.kind === 'clientes') customerIds.add(row.id);
     if (row.kind === 'ingredientes') ingredientIds.add(row.id);
+    if (row.kind === 'compras') purchaseIds.add(row.id);
     if (row.kind === 'usuarios') {
       if (emails.has(row.value.email)) return false;
       emails.add(row.value.email);
@@ -85,6 +98,8 @@ export function validBackup(snapshot) {
   if (!admin || snapshot.records.some(row => ['pedidos','pedidos_excluidos','orcamentos'].includes(row.kind) && !customerIds.has(row.value.customerId))) return false;
   if (snapshot.records.some(row => ['catalogo','catalogo_excluidos'].includes(row.kind)
     && row.value.recipe?.ingredients.some(item => !ingredientIds.has(item.id)))) return false;
+  if (snapshot.records.some(row => (row.kind === 'compras' && row.value.items.some(item => !ingredientIds.has(item.ingredientId)))
+    || (row.kind === 'notas_compra' && !purchaseIds.has(row.value.purchaseId)))) return false;
   for (const row of snapshot.settings) {
     if (!object(row) || !['catalog','logo','company'].includes(row.key) || keys.has(row.key) || !text(row.value)) return false;
     keys.add(row.key);

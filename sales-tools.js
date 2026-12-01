@@ -5,12 +5,17 @@ export const units = ['g','kg','ml','L','un.'];
 export const lossReasons = ['Preço','Prazo','Sem disponibilidade','Escolheu outro fornecedor','Mudança de planos','Sem retorno','Outro'];
 export const shoppingStatuses = ['Confirmado','Em produção','Pronto','Saiu para entrega'];
 
-export function shoppingData(list, reference) {
+export function shoppingWeek(reference) {
   const today = businessDate();
   const date = isDate(reference || '') && /^20\d{2}/.test(reference) ? reference : today;
   const day = new Date(date + 'T00:00:00Z').getUTCDay();
   const from = addDays(date,-((day + 6) % 7));
   const to = addDays(from,6);
+  return { date, from, to };
+}
+
+export function shoppingData(list, reference) {
+  const { date, from, to } = shoppingWeek(reference);
   const orders = list('pedidos').filter(order => shoppingStatuses.includes(order.status) && within(order.date,from,to));
   const products = new Map([...list('catalogo'), ...list('catalogo_excluidos')].map(product => [product.id,product]));
   const totals = new Map();

@@ -1,3 +1,4 @@
+import { purchaseEditor, purchaseNotes, purchasesPage, purchasesReport } from './purchase-views.js';
 import { orderPrintCell, orderPrintControls, orderPrintHead, printOrderBatch, printOrderSheet } from './print-views.js';
 import { fillings } from './catalog.js';
 
@@ -10,8 +11,8 @@ import { ingredientFields, ingredientList, lostQuotes, proofPage, recipeFields, 
 import { dashboard, reports, orderFilters } from './commerce-views.js';
 
 export { statuses };
-const labels = { dashboard:'Dashboard', agenda:'Agenda', compras:'Lista de compras', pedidos:'Pedidos', orcamentos:'Orçamentos', clientes:'Clientes', fidelidade:'Fidelidade', catalogo:'Kits e produtos', relatorios:'Relatórios', usuarios:'Usuários', configuracoes:'Configurações' };
-const icons = { dashboard:'◈', agenda:'▦', compras:'☷', pedidos:'▤', orcamentos:'≡', clientes:'♙', fidelidade:'♡', catalogo:'◇', relatorios:'▥', usuarios:'♧', configuracoes:'⚙' };
+const labels = { dashboard:'Dashboard', agenda:'Agenda', compras:'Insumos e compras', pedidos:'Pedidos', orcamentos:'Orçamentos', clientes:'Clientes', catalogo:'Kits e produtos', relatorios:'Relatórios', usuarios:'Usuários', configuracoes:'Configurações' };
+const icons = { dashboard:'◈', agenda:'▦', compras:'☷', pedidos:'▤', orcamentos:'≡', clientes:'♙', catalogo:'◇', relatorios:'▥', usuarios:'♧', configuracoes:'⚙' };
 
 function editor(page, title, id, contents, back = '/' + page) {
   return `<section class="panel editor"><h2>${title}</h2><form method="post" action="/${page}" class="form">
@@ -20,44 +21,49 @@ function editor(page, title, id, contents, back = '/' + page) {
   </form></section>`;
 }
 
-function customers(list, loyalty, edit, record, company, url) {
+function customers(list, edit, record, company, url, body) {
   if (edit) return editor('clientes', record.id ? 'Editar cliente' : 'Novo cliente', record.id,
     input('Nome','name',record.name,'required maxlength="120"') +
     input('Telefone com DDD','phone',record.phone,'type="tel" required') +
     area('Endereços completos (um por linha)','addresses',record.addresses?.join('\n')) +
     area('Observações','notes',record.notes) + checkbox('Cliente fidelidade','loyalty',record.loyalty));
-  const page = loyalty ? '/fidelidade' : '/clientes';
+  const focused = Number(url.searchParams.get('fidelidade') || body?.get('id'));
   const query = url.searchParams.get('busca')?.trim().slice(0,200) || '';
   const wordKey = value => searchKey(value).replace(/[^\p{L}\p{N}]+/gu,' ').trim();
   const words = wordKey(query).split(' ').filter(Boolean);
   const phone = /^[+\d().\s-]+$/.test(query) ? query.replace(/\D/g,'') : '';
-  const entries = list('clientes').filter(item => !loyalty || item.loyalty);
+  const entries = list('clientes');
   const shown = query ? entries.filter(item => (phone && item.phone.replace(/\D/g,'').includes(phone))
     || (words.length && [item.name,...item.addresses].some(value => {
       const key = wordKey(value);
       return words.every(word => key.includes(word));
     }))) : entries;
-  const orders = loyalty ? list('pedidos').filter(item => item.status === 'Concluído') : [];
+  const orders = shown.some(item => item.loyalty) ? list('pedidos').filter(item => item.status === 'Concluído') : [];
   const threshold = company.loyaltyThreshold || 5;
-  return `<section class="panel"><div class="panel-head"><h2>${loyalty ? 'Clientes fidelidade' : 'Clientes cadastrados'}</h2><span class="count">${query ? `${shown.length} de ${entries.length}` : entries.length}</span></div>
-  <form class="filters customer-search" role="search" method="get" action="${page}">
+  return `<section class="panel"><div class="panel-head"><h2>Clientes cadastrados</h2><span class="count">${query ? `${shown.length} de ${entries.length}` : entries.length}</span></div>
+  <form class="filters customer-search" role="search" method="get" action="/clientes">
     ${input('Pesquisar cliente','busca',query,'type="search" maxlength="200" placeholder="Nome, telefone ou endereço"')}
-    <div class="filter-actions"><button>Buscar</button>${query ? `<a class="button secondary" href="${page}">Limpar</a>` : ''}</div>
+    <div class="filter-actions"><button>Buscar</button>${query ? `<a class="button secondary" href="/clientes">Limpar</a>` : ''}</div>
   </form>
   ${shown.length ? `<div class="cards">${shown.map(item => {
-    const rewards = loyalty ? loyaltyBalance(item,orders,threshold) : null;
+    const rewards = item.loyalty ? loyaltyBalance(item,orders,threshold) : null;
     return `<article class="card"><div class="card-head"><h3>${e(item.name)}</h3>${item.loyalty ? badge('Fidelidade') : ''}</div>
       <div class="muted">+${e(item.phone)}</div>
       ${item.addresses.map(address => `<p>${e(address)} · ${maps(address)}</p>`).join('')}
-      ${rewards ? `<p>${rewards.completed} compra(s) concluída(s) · <strong>${rewards.available} benefício(s) disponível(is)</strong></p>
-      <small>Meta: 1 benefício a cada ${threshold} compras. O desconto, quando houver, é lançado no pedido.</small>
-      ${rewards.history.length ? `<details><summary>Histórico de resgates</summary><ul>${rewards.history.map(row => `<li>${dateBR(row.date)} · ${e(row.note)}</li>`).join('')}</ul></details>` : ''}
-      ${rewards.available ? `<form class="reward-form" method="post" action="/fidelidade"><input type="hidden" name="id" value="${item.id}">
-        ${input('Benefício utilizado','benefit','','required maxlength="160" placeholder="Ex.: 10% de desconto"')}<button class="secondary">Registrar resgate</button></form>` : ''}` : ''}
       ${item.notes ? `<p class="muted">${e(item.notes)}</p>` : ''}
-      <div class="links">${whatsapp(item.phone)} ${editLink('clientes',item.id)} <a class="action" href="/clientes?pedidos=${item.id}">Histórico de pedidos</a></div></article>`;
+      <div class="links">${whatsapp(item.phone)} ${editLink('clientes',item.id)} <a class="action" href="/clientes?pedidos=${item.id}">Histórico de pedidos</a></div>
+      ${rewards ? `<details class="customer-loyalty" ${focused === item.id ? 'open' : ''}><summary>Fidelidade · ${rewards.available} benefício(s)</summary>
+        <p>${rewards.completed} compra(s) concluída(s)</p>
+        <small>Meta de 1 benefício a cada ${threshold} compras. Registre o desconto, quando houver, no próprio pedido.</small>
+        ${rewards.history.length ? `<h4>Histórico de resgates</h4><ul>${rewards.history.map(row => `<li>${dateBR(row.date)} · ${e(row.note)}</li>`).join('')}</ul>` : ''}
+        ${rewards.available ? `<form class="reward-form" method="post" action="/clientes?fidelidade=${item.id}">
+          <input type="hidden" name="id" value="${item.id}"><input type="hidden" name="action" value="resgatar">
+          ${input('Benefício utilizado','benefit',focused === item.id ? body?.get('benefit') : '', 'required maxlength="160"')}
+          <button class="secondary">Registrar resgate</button></form>` : ''}</details>` :
+        `<form class="customer-loyalty" method="post" action="/clientes"><input type="hidden" name="id" value="${item.id}">
+          <button class="action" name="action" value="ativar-fidelidade">Ativar fidelidade</button></form>`}</article>`;
   }).join('')}</div>` : query ? blank('Nenhum cliente encontrado','Tente outro nome, telefone ou endereço.') :
-    blank('Nenhum cliente nesta lista', loyalty ? 'Marque a opção de fidelidade no cadastro do cliente.' : 'Cadastre um cliente para começar a registrar pedidos.')}</section>`;
+    blank('Nenhum cliente nesta lista', 'Cadastre um cliente para começar a registrar pedidos.')}</section>`;
 }
 
 function customerHistory(list, get, url) {
@@ -469,14 +475,14 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     const orderToDelete = deletingOrder ? get('pedidos',Number(url.searchParams.get('excluir'))) : null;
     const proofId = page === 'pedidos' ? Number(url.searchParams.get('comprovante')) : 0;
     const proofOrder = proofId ? get('pedidos',proofId) : null;
-    const utilityTitle = { ingredientes:'Estoque de ingredientes', cardapio:'Cardápio compartilhável' };
+    const utilityTitle = { ingredientes:'Estoque de insumos', cardapio:'Cardápio compartilhável' };
     const customerOrders = page === 'clientes' && url.searchParams.has('pedidos');
     const batchPrint = page === 'pedidos' && url.searchParams.get('papel') === 'a4-lote';
     const report = page === 'pedidos' && (url.searchParams.has('ficha') || url.searchParams.has('cliente'));
     const sections = Object.keys(labels).filter(key => (user.role === 'admin' || !['usuarios','configuracoes'].includes(key))
       && (can(user,'finance') || !['dashboard','relatorios'].includes(key)));
-    const descriptions = {agenda:'Acompanhe os pedidos de cada dia, a produção da semana e os atrasos.',orcamentos:'Prepare cotações e converta as aprovadas em pedidos.',dashboard:'Veja como as vendas e os recebimentos evoluem ao longo do mês.',relatorios:'Filtre pedidos, vendas e pagamentos para imprimir ou exportar.',pedidos:'Gerencie suas encomendas, retiradas e entregas.',clientes:'Mantenha os contatos e endereços à mão.',fidelidade:'Acompanhe os clientes cadastrados no programa.',catalogo:'Gerencie os itens e os preços do cardápio.',usuarios:'Controle quem pode acessar o sistema.',configuracoes:'Gerencie os dados da empresa, a logo e a chave Pix.'};
-    const actions = {ingredientes:can(user,'prices') ? 'Novo ingrediente' : '',pedidos:'Novo pedido',orcamentos:'Novo orçamento',clientes:'Novo cliente',catalogo:can(user,'prices') ? 'Novo produto' : '',usuarios:'Novo usuário'};
+    const descriptions = {compras:'Registre insumos comprados, guarde notas e planeje a próxima compra.',agenda:'Acompanhe os pedidos de cada dia, a produção da semana e os atrasos.',orcamentos:'Prepare cotações e converta as aprovadas em pedidos.',dashboard:'Veja como as vendas e os recebimentos evoluem ao longo do mês.',relatorios:'Filtre pedidos, vendas e pagamentos para imprimir ou exportar.',pedidos:'Gerencie suas encomendas, retiradas e entregas.',clientes:'Mantenha os contatos e endereços à mão.',catalogo:'Gerencie os itens e os preços do cardápio.',usuarios:'Controle quem pode acessar o sistema.',configuracoes:'Gerencie os dados da empresa, a logo e a chave Pix.'};
+    const actions = {ingredientes:can(user,'prices') ? 'Novo insumo' : '',pedidos:'Novo pedido',orcamentos:'Novo orçamento',clientes:'Novo cliente',catalogo:can(user,'prices') ? 'Novo produto' : '',usuarios:'Novo usuário'};
     let section;
     if (deletingProduct) section = confirmCatalogDeletion(get('catalogo',Number(url.searchParams.get('excluir'))));
     else if (deletingOrder) section = confirmOrderDeletion(orderToDelete, orderToDelete && get('clientes',orderToDelete.customerId));
@@ -485,15 +491,26 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     else if (batchPrint) section = printOrderBatch(get,url,company);
     else if (report) section = receipt(list,get,url,company,user);
     else if (page === 'dashboard') section = dashboard(list,url);
-    else if (page === 'relatorios') section = url.searchParams.get('tipo') === 'orcamentos' ? lostQuotes(list,url) : reports(list,url,company);
-    else if (page === 'compras') section = shoppingPage(list,url);
+    else if (page === 'relatorios') {
+      const type = url.searchParams.get('tipo');
+      section = type === 'compras' ? purchasesReport(list,url) : type === 'orcamentos' ? lostQuotes(list,url) : reports(list,url,company);
+    }
+    else if (page === 'compras') {
+      if (!can(user,'finance') || url.searchParams.get('aba') === 'planejamento') section = shoppingPage(list,url,can(user,'finance'));
+      else if (url.searchParams.has('notas')) section = purchaseNotes(list,get('compras',Number(url.searchParams.get('notas'))));
+      else if (url.searchParams.has('novo') || url.searchParams.has('editar')) {
+        const purchase = url.searchParams.has('editar') ? get('compras',Number(url.searchParams.get('editar'))) : null;
+        section = !purchase && url.searchParams.has('editar') ? blank('Compra não encontrada','Volte à lista de compras.')
+          : purchaseEditor(list,purchase,error ? body : null);
+      } else section = purchasesPage(list,url);
+    }
     else if (page === 'cardapio') section = sharedMenu(list,company);
-    else if (page === 'ingredientes') section = edit ? editor(page,record.id ? 'Editar ingrediente' : 'Novo ingrediente',record.id,ingredientFields(record)) : ingredientList(list,can(user,'prices'));
+    else if (page === 'ingredientes') section = edit ? editor(page,record.id ? 'Editar insumo' : 'Novo insumo',record.id,ingredientFields(record)) : ingredientList(list,can(user,'prices'));
     else if (page === 'agenda') section = agenda(list,url);
     else if (page === 'pedidos' && editId && !record.id) section = blank('Pedido não encontrado','O pedido pode já ter sido excluído.');
     else if (page === 'pedidos') section = edit ? orderEditor(list,get,record,page,user) : orders(list,url,user);
     else if (page === 'orcamentos') section = edit ? orderEditor(list,get,record,page,user,url.searchParams.has('kit')) : quotes(list,get,user);
-    else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record,company,url);
+    else if (page === 'clientes') section = customers(list,edit,record,company,url,error ? body : null);
     else if (page === 'catalogo' && editId && !record.id) section = blank('Item não encontrado','O kit ou produto pode já ter sido excluído.');
     else if (page === 'catalogo') section = products(list,edit,record,url,user);
     else if (page === 'usuarios') section = users(list,get,edit,record,user);
