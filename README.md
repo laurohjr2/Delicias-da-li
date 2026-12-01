@@ -23,6 +23,19 @@ No Docker Desktop, habilite **Settings → General → Start Docker Desktop when
 
 Use o PowerShell para instalar ou atualizar. Se parar ou remover o contêiner manualmente, inicie-o novamente antes de acessar o sistema. Ao migrar de uma execução direta com Node.js para o Docker, use **Configurações → Backup e restauração** para levar os dados da pasta local ao volume do Docker.
 
+## Acesso por celular, tablet e internet
+
+A interface se adapta ao navegador do celular e do tablet. Em telas menores, use o botão **Menu** depois de entrar. Quando hospedado, abra o endereço HTTPS do sistema no navegador do dispositivo. No PC que roda a instalação local, continue usando http://localhost:3001/login.
+
+Para publicar, use Node.js 24 ou superior com `node:sqlite`, uma pasta de dados persistente e um proxy que termine o HTTPS e encaminhe ao servidor Node. O Compose atual publica a porta na interface local do servidor, para que apenas o proxy no mesmo host a exponha pelo subdomínio. Defina estas variáveis no ambiente do processo ou em um `.env` privado ao lado de `compose.yaml`:
+
+```dotenv
+PUBLIC_ORIGIN=https://pedidos.exemplo.com.br
+ADMIN_SETUP_CODE=<código-aleatório-privado-com-pelo-menos-16-caracteres>
+```
+
+Use o subdomínio real em `PUBLIC_ORIGIN`, sem caminho. Essa variável ativa cookies de sessão com `Secure`, HSTS e validação de origem dos formulários. Gere um código de ativação aleatório e use-o para criar a primeira conta administradora antes de divulgar o endereço. Remova o código da configuração depois que a conta existir. Para migrar uma instalação, restaure o backup pelo painel e entre com uma conta do backup.
+
 ## Atualizar e operar
 
 Execute os comandos dentro da mesma pasta do projeto para conservar o volume de dados.

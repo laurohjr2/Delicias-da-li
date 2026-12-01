@@ -5,12 +5,22 @@ import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { catalog } from './catalog.js';
 import { render, statuses } from './views.js';
 import { alertSummary, can, currentBusinessTime, loyaltyBalance, permissionFields } from './operations.js';
 import { exportBackup, maxBackup, previousBackup, restoreBackup, validBackup } from './backup.js';
 import { businessDate, completionDate, costFields, fillingCharges, isDate, productCost, searchKey, paymentMethods, paymentTypes, reportData, reportCsv } from './finance.js';
+
+const configuredOrigin = process.env.PUBLIC_ORIGIN?.trim().replace(/\/$/,'');
+const publicOrigin = configuredOrigin ? new URL(configuredOrigin) : null;
+if (publicOrigin && (publicOrigin.protocol !== 'https:' || publicOrigin.origin !== configuredOrigin)) {
+  throw new Error('PUBLIC_ORIGIN deve ter somente a origem HTTPS, como https://pedidos.exemplo.com.br.');
+}
+const setupCode = process.env.ADMIN_SETUP_CODE?.trim() || '';
+if (setupCode && (setupCode.length < 16 || setupCode.length > 300)) {
+  throw new Error('ADMIN_SETUP_CODE deve ter de 16 a 300 caracteres.');
+}
 
 const directory = process.env.DATA_DIR || 'data';
 mkdirSync(directory, { recursive: true });
@@ -22,6 +32,9 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS login_attempts (
+    key TEXT PRIMARY KEY, failures INTEGER NOT NULL, expires INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
@@ -61,6 +74,32 @@ const theme = readFileSync(new URL('./public/theme.js', import.meta.url));
 const script = readFileSync(new URL('./public/app.js', import.meta.url));
 const must = (test, message) => { if (!test) throw new InputError(message); };
 class InputError extends Error {}
+class LoginLimitError extends InputError {}
+const loginWindow = 10 * 60 * 1000;
+
+function checkLoginAttempts(key) {
+  const now = Date.now();
+  db.prepare('DELETE FROM login_attempts WHERE expires <= ?').run(now);
+  const existing = db.prepare('SELECT failures,expires FROM login_attempts WHERE key=?').get(key);
+  if (existing?.failures >= 8) {
+    const error = new LoginLimitError('Muitas tentativas. Aguarde alguns minutos antes de tentar novamente.');
+    error.retry = Math.ceil((existing.expires - now) / 1000);
+    throw error;
+  }
+}
+function recordLoginFailure(key) {
+  db.prepare(`INSERT INTO login_attempts VALUES (?,?,?)
+    ON CONFLICT(key) DO UPDATE SET failures = failures + 1`).run(key,1,Date.now() + loginWindow);
+}
+const digest = value => createHash('sha256').update(value).digest();
+const sameOrigin = (origin, host) => {
+  if (!origin) return true;
+  if (publicOrigin) return origin === publicOrigin.origin;
+  try { return new URL(origin).host === host; } catch { return false; }
+};
+function sessionCookie(res, token, seconds) {
+  res.setHeader('Set-Cookie', `session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${publicOrigin ? '; Secure' : ''}`);
+}
 
 function passwordHash(password, salt = randomBytes(16).toString('hex')) {
   return salt + ':' + scryptSync(password, salt, 64).toString('hex');
@@ -72,7 +111,7 @@ function login(res, user) {
   const token = randomBytes(32).toString('hex');
   db.prepare('DELETE FROM sessions WHERE expires <= ?').run(Date.now());
   db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(token, user.id, Date.now() + 43200000);
-  res.setHeader('Set-Cookie', `session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`);
+  sessionCookie(res,token,43200);
 }
 async function readBody(req, limit) {
   let size = 0;
@@ -384,6 +423,7 @@ function saveCompany(body) {
 const server = createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store');
+  if (publicOrigin) res.setHeader('Strict-Transport-Security','max-age=31536000');
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   const url = new URL('http://localhost' + req.url);
   const route = url.pathname.slice(1) || 'dashboard';
@@ -416,12 +456,13 @@ const server = createServer(async (req, res) => {
   const display = (error, status = 200) => {
     const currentPage = authorized ? page : 'login';
     return send('text/html; charset=utf-8', render({ page: currentPage, user: authorized ? user : null, first,
-      url, error, body, list, get, alerts: authorized ? readAlerts() : null, company: companySettings() }), status);
+      url, error, body, list, get, setupRequired: Boolean(setupCode),
+      setupBlocked: Boolean(publicOrigin && !setupCode), alerts: authorized ? readAlerts() : null, company: companySettings() }), status);
   };
   try {
     if (req.method === 'POST') {
       const origin = req.headers.origin;
-      must(!origin || new URL(origin).host === req.headers.host, 'Origem inválida.');
+      must(sameOrigin(origin,req.headers.host), 'Origem inválida.');
       if (page === 'backup') {
         if (!authorized) return send('application/json; charset=utf-8', JSON.stringify({ message:'Entre como administrador.' }), 401);
         must(req.headers['content-type']?.startsWith('application/json'), 'Formato inválido.');
@@ -434,7 +475,7 @@ const server = createServer(async (req, res) => {
         must(typeof password === 'string' && password.length <= 128 && authenticate(password, user.hash), 'Senha de administrador inválida.');
         must(validBackup(request?.backup), 'O arquivo não é um backup compatível ou está incompleto.');
         restoreBackup(db, directory, request.backup);
-        res.setHeader('Set-Cookie', 'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+        sessionCookie(res,'',0);
         return send('application/json; charset=utf-8', JSON.stringify({ message:'Backup restaurado. Entre com uma conta do backup.' }));
       }
       body = await form(req, page === 'compras' && url.searchParams.has('notas') ? 8500000
@@ -448,20 +489,36 @@ const server = createServer(async (req, res) => {
         const password = body.get('password') || '';
         must(password.length <= 128, 'Senha inválida.');
         if (!db.prepare("SELECT 1 FROM records WHERE kind='usuarios' LIMIT 1").get()) {
+          must(!publicOrigin || setupCode, 'A ativação inicial deste endereço precisa de um código configurado no servidor.');
+          if (setupCode) {
+            const key = 'ativacao';
+            checkLoginAttempts(key);
+            if (!timingSafeEqual(digest(str('setupCode',300)),digest(setupCode))) {
+              recordLoginFailure(key);
+              throw new InputError('Código de ativação inválido.');
+            }
+            db.prepare('DELETE FROM login_attempts WHERE key=?').run(key);
+          }
           const name = str('name', 120);
           must(name && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length >= 8, 'Informe nome, e-mail válido e senha com pelo menos 8 caracteres.');
           save('usuarios', { name, email, role: 'admin', active: true, hash: passwordHash(password) });
           return redirect('/login?created=1');
         }
+        const key = 'login:' + email;
+        checkLoginAttempts(key);
         const account = list('usuarios').find(item => item.email === email && item.active);
-        must(account && authenticate(password, account.hash), 'E-mail ou senha inválidos.');
+        if (!account || !authenticate(password,account.hash)) {
+          recordLoginFailure(key);
+          throw new InputError('E-mail ou senha inválidos.');
+        }
+        db.prepare('DELETE FROM login_attempts WHERE key=?').run(key);
         login(res, account);
         return redirect('/');
       }
       if (!authorized) return redirect('/login');
       if (page === 'sair') {
         db.prepare('DELETE FROM sessions WHERE token=?').run(token);
-        res.setHeader('Set-Cookie', 'session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+        sessionCookie(res,'',0);
         return redirect('/login');
       }
       if (financeOnly && !can(user,'finance')) return send('text/plain','Acesso restrito.',403);
@@ -560,7 +617,11 @@ const server = createServer(async (req, res) => {
         message: error instanceof InputError ? error.message : 'Não foi possível concluir a operação de backup.'
       }), error instanceof InputError ? 400 : 500);
     }
-    if (error instanceof InputError) return display(error.message, 400);
+    if (error instanceof LoginLimitError) {
+      res.setHeader('Retry-After',error.retry);
+      return display(error.message,429);
+    }
+    if (error instanceof InputError) return display(error.message,400);
     console.error(error);
     return send('text/plain; charset=utf-8', 'Erro ao processar a solicitação.', 500);
   }

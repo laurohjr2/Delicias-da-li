@@ -417,7 +417,7 @@ function settings(company, body) {
       ${imagePicker('logo', company.logo, 'Logo', 'brand-logo', 'Nenhuma logo cadastrada.')}</fieldset>`, '/');
 }
 
-export function render({page,user,first,url,error,body,list,get,company,alerts}) {
+export function render({page,user,first,url,error,body,list,get,company,alerts,setupRequired,setupBlocked}) {
   const logo = company.logo;
   const deletedMessage = { catalogo:'Item excluído do catálogo.', pedidos:'Pedido excluído.', compras:'Compra excluída.' }[page];
   const notice = error ? `<p class="notice error" role="alert">${e(error)}</p>`
@@ -426,14 +426,26 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
   const loginPage = page === 'login';
   let content;
   if (loginPage) {
-    content = `<main class="login"><section class="panel"><div class="login-brand">${brand(logo)}<strong>Delícias da Li</strong></div>
-      <h1>${first ? 'Crie sua conta administradora' : 'Entre no sistema'}</h1>
-      ${notice}${url.searchParams.has('backup') ? '<p class="notice" role="status">Backup restaurado. Entre com uma conta que estava no backup.</p>' : ''}${url.searchParams.has('created') ? '<p class="notice">Conta criada. Entre com seu e-mail e senha.</p>' : ''}
+    content = `<main class="login"><section class="panel login-card" aria-labelledby="login-title">
+      <div class="login-brand">${brand(logo)}<div><strong>${e(company.tradeName || 'Delícias da Li')}</strong><small>Gestão de pedidos</small></div></div>
+      <h1 id="login-title">${first ? 'Crie sua conta administradora' : 'Acesse sua conta'}</h1>
+      ${notice}${url.searchParams.has('backup') ? '<p class="notice" role="status">Backup restaurado. Entre com uma conta que estava no backup.</p>' : ''}
+      ${url.searchParams.has('created') ? '<p class="notice" role="status">Conta criada. Entre com seu e-mail e senha.</p>' : ''}
+      ${first && setupBlocked ? '<p class="notice" role="status">A ativação inicial precisa de um código configurado no servidor.</p>' : `
       <form method="post" action="/login" class="form">
-      ${first ? input('Seu nome','name',body?.get('name'),'required autocomplete="name"') : ''}
-      ${input('E-mail','email',body?.get('email'),'required type="email" autocomplete="username"')}
-      ${input('Senha','password','','required type="password" minlength="8" maxlength="128" autocomplete="' + (first ? 'new-password' : 'current-password') + '"')}
-      <button>${first ? 'Criar conta' : 'Entrar'}</button></form></section></main>`;
+        ${first ? input('Seu nome','name',body?.get('name'),'required maxlength="120" autocomplete="name"') : ''}
+        ${first && setupRequired ? input('Código de ativação','setupCode','','type="password" required maxlength="300" autocomplete="off"') : ''}
+        ${input('E-mail','email',body?.get('email'),'required type="email" maxlength="150" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false"')}
+        <div class="login-password"><label for="login-password">Senha</label><div class="login-password-control">
+          <input id="login-password" name="password" type="password" required ${first ? 'minlength="8"' : ''} maxlength="128"
+            autocomplete="${first ? 'new-password' : 'current-password'}">
+          <button class="secondary" type="button" id="toggle-password" aria-controls="login-password" aria-pressed="false" hidden>Mostrar</button>
+        </div></div>
+        ${first ? '<small>Use pelo menos 8 caracteres.</small>' : ''}
+        <button type="submit">${first ? 'Criar conta' : 'Entrar'}</button>
+      </form>`}
+      ${first ? '' : '<details class="login-help"><summary>Esqueceu sua senha?</summary><p>Um administrador pode definir uma nova senha em Usuários.</p></details>'}
+    </section></main>`;
   } else {
     const editId = Number(url.searchParams.get('editar') || body?.get('id'));
     const edit = ['clientes','pedidos','catalogo','usuarios','orcamentos','ingredientes'].includes(page) && !body?.has('action')
@@ -539,8 +551,9 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     else if (page === 'catalogo') section = products(list,edit,record,url,user);
     else if (page === 'usuarios') section = users(list,get,edit,record,user);
     else if (page === 'configuracoes') section = settings(company, error ? body : null) + backupPanel();
-    content = `<div class="layout"><aside class="sidebar"><a href="/" class="brand">${brand(logo)}<span><strong>${e(company.tradeName || 'Delícias da Li')}</strong><small>Doces e salgados</small></span></a>
-      <nav aria-label="Menu principal">${sections.map(key => `<a href="/${key}" ${page === key ? 'aria-current="page"' : ''}><span aria-hidden="true">${icons[key]}</span>${labels[key]}${key === 'agenda' ? `<strong id="agenda-count" class="agenda-count" ${alerts.scheduled ? '' : 'hidden'} aria-label="Pedidos de hoje">${alerts.scheduled}</strong>` : ''}</a>`).join('')}</nav>
+    content = `<div class="layout"><aside class="sidebar"><div class="sidebar-head"><a href="/" class="brand">${brand(logo)}<span><strong>${e(company.tradeName || 'Delícias da Li')}</strong><small>Doces e salgados</small></span></a>
+      <button type="button" id="mobile-menu-toggle" class="action mobile-menu-toggle" aria-expanded="false" aria-controls="main-navigation" hidden>Menu</button></div>
+      <nav id="main-navigation" aria-label="Menu principal">${sections.map(key => `<a href="/${key}" ${page === key ? 'aria-current="page"' : ''}><span aria-hidden="true">${icons[key]}</span>${labels[key]}${key === 'agenda' ? `<strong id="agenda-count" class="agenda-count" ${alerts.scheduled ? '' : 'hidden'} aria-label="Pedidos de hoje">${alerts.scheduled}</strong>` : ''}</a>`).join('')}</nav>
       <button class="secondary theme-toggle" type="button" id="theme-toggle" aria-pressed="false"><span aria-hidden="true">☾</span> <span id="theme-label">Modo escuro</span></button>
       <div class="account"><span class="avatar">${e(user.name.slice(0,1).toUpperCase())}</span><div><strong>${e(user.name)}</strong><small>${user.role === 'admin' ? 'Administrador' : 'Operador'}</small></div>
       <form method="post" action="/sair"><button class="logout" title="Sair" aria-label="Sair">↗</button></form></div></aside>

@@ -126,7 +126,7 @@ export function restoreBackup(db, directory, snapshot) {
   renameSync(temporary, prior);
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec('DELETE FROM records; DELETE FROM settings; DELETE FROM sessions;');
+    db.exec('DELETE FROM records; DELETE FROM settings; DELETE FROM sessions; DELETE FROM login_attempts;');
     const record = db.prepare('INSERT INTO records(id,kind,value) VALUES(?,?,?)');
     const setting = db.prepare('INSERT INTO settings(key,value) VALUES(?,?)');
     for (const row of snapshot.records) record.run(row.id, row.kind, JSON.stringify(row.value));

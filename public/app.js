@@ -400,3 +400,45 @@ if (pie) {
     }
   }
 }
+
+const passwordToggle = document.querySelector('#toggle-password');
+if (passwordToggle) {
+  const passwordInput = document.querySelector('#login-password');
+  passwordToggle.hidden = false;
+  passwordToggle.addEventListener('click', () => {
+    const visible = passwordInput.type === 'password';
+    passwordInput.type = visible ? 'text' : 'password';
+    passwordToggle.textContent = visible ? 'Ocultar' : 'Mostrar';
+    passwordToggle.setAttribute('aria-label',visible ? 'Ocultar senha' : 'Mostrar senha');
+    passwordToggle.setAttribute('aria-pressed',String(visible));
+  });
+  passwordToggle.setAttribute('aria-label','Mostrar senha');
+}
+
+const menuToggle = document.querySelector('#mobile-menu-toggle');
+if (menuToggle) {
+  const navigation = document.querySelector('#main-navigation');
+  const narrow = matchMedia('(max-width: 760px)');
+  let open = false;
+  const refreshMenu = () => {
+    menuToggle.hidden = !narrow.matches;
+    navigation.hidden = narrow.matches && !open;
+    menuToggle.setAttribute('aria-expanded',String(open));
+    menuToggle.textContent = open ? 'Fechar menu' : 'Menu';
+  };
+  menuToggle.addEventListener('click', () => {
+    open = !open;
+    refreshMenu();
+  });
+  navigation.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !narrow.matches || !open) return;
+    open = false;
+    refreshMenu();
+    menuToggle.focus();
+  });
+  narrow.addEventListener('change', () => {
+    open = false;
+    refreshMenu();
+  });
+  refreshMenu();
+}
