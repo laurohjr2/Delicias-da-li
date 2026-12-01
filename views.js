@@ -20,17 +20,31 @@ function editor(page, title, id, contents, back = '/' + page) {
   </form></section>`;
 }
 
-function customers(list, loyalty, edit, record, company) {
-  const entries = list('clientes').filter(item => !loyalty || item.loyalty);
+function customers(list, loyalty, edit, record, company, url) {
   if (edit) return editor('clientes', record.id ? 'Editar cliente' : 'Novo cliente', record.id,
     input('Nome','name',record.name,'required maxlength="120"') +
     input('Telefone com DDD','phone',record.phone,'type="tel" required') +
     area('Endereços completos (um por linha)','addresses',record.addresses?.join('\n')) +
     area('Observações','notes',record.notes) + checkbox('Cliente fidelidade','loyalty',record.loyalty));
-  const orders = list('pedidos').filter(item => item.status === 'Concluído');
+  const page = loyalty ? '/fidelidade' : '/clientes';
+  const query = url.searchParams.get('busca')?.trim().slice(0,200) || '';
+  const wordKey = value => searchKey(value).replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const words = wordKey(query).split(' ').filter(Boolean);
+  const phone = /^[+\d().\s-]+$/.test(query) ? query.replace(/\D/g,'') : '';
+  const entries = list('clientes').filter(item => !loyalty || item.loyalty);
+  const shown = query ? entries.filter(item => (phone && item.phone.replace(/\D/g,'').includes(phone))
+    || (words.length && [item.name,...item.addresses].some(value => {
+      const key = wordKey(value);
+      return words.every(word => key.includes(word));
+    }))) : entries;
+  const orders = loyalty ? list('pedidos').filter(item => item.status === 'Concluído') : [];
   const threshold = company.loyaltyThreshold || 5;
-  return `<section class="panel"><div class="panel-head"><h2>${loyalty ? 'Clientes fidelidade' : 'Clientes cadastrados'}</h2><span class="count">${entries.length}</span></div>
-  ${entries.length ? `<div class="cards">${entries.map(item => {
+  return `<section class="panel"><div class="panel-head"><h2>${loyalty ? 'Clientes fidelidade' : 'Clientes cadastrados'}</h2><span class="count">${query ? `${shown.length} de ${entries.length}` : entries.length}</span></div>
+  <form class="filters customer-search" role="search" method="get" action="${page}">
+    ${input('Pesquisar cliente','busca',query,'type="search" maxlength="200" placeholder="Nome, telefone ou endereço"')}
+    <div class="filter-actions"><button>Buscar</button>${query ? `<a class="button secondary" href="${page}">Limpar</a>` : ''}</div>
+  </form>
+  ${shown.length ? `<div class="cards">${shown.map(item => {
     const rewards = loyalty ? loyaltyBalance(item,orders,threshold) : null;
     return `<article class="card"><div class="card-head"><h3>${e(item.name)}</h3>${item.loyalty ? badge('Fidelidade') : ''}</div>
       <div class="muted">+${e(item.phone)}</div>
@@ -42,7 +56,8 @@ function customers(list, loyalty, edit, record, company) {
         ${input('Benefício utilizado','benefit','','required maxlength="160" placeholder="Ex.: 10% de desconto"')}<button class="secondary">Registrar resgate</button></form>` : ''}` : ''}
       ${item.notes ? `<p class="muted">${e(item.notes)}</p>` : ''}
       <div class="links">${whatsapp(item.phone)} ${editLink('clientes',item.id)} <a class="action" href="/clientes?pedidos=${item.id}">Histórico de pedidos</a></div></article>`;
-  }).join('')}</div>` : blank('Nenhum cliente nesta lista', loyalty ? 'Marque a opção de fidelidade no cadastro do cliente.' : 'Cadastre um cliente para começar a registrar pedidos.')}</section>`;
+  }).join('')}</div>` : query ? blank('Nenhum cliente encontrado','Tente outro nome, telefone ou endereço.') :
+    blank('Nenhum cliente nesta lista', loyalty ? 'Marque a opção de fidelidade no cadastro do cliente.' : 'Cadastre um cliente para começar a registrar pedidos.')}</section>`;
 }
 
 function customerHistory(list, get, url) {
@@ -478,7 +493,7 @@ export function render({page,user,first,url,error,body,list,get,company,alerts})
     else if (page === 'pedidos' && editId && !record.id) section = blank('Pedido não encontrado','O pedido pode já ter sido excluído.');
     else if (page === 'pedidos') section = edit ? orderEditor(list,get,record,page,user) : orders(list,url,user);
     else if (page === 'orcamentos') section = edit ? orderEditor(list,get,record,page,user,url.searchParams.has('kit')) : quotes(list,get,user);
-    else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record,company);
+    else if (page === 'clientes' || page === 'fidelidade') section = customers(list,page === 'fidelidade',edit,record,company,url);
     else if (page === 'catalogo' && editId && !record.id) section = blank('Item não encontrado','O kit ou produto pode já ter sido excluído.');
     else if (page === 'catalogo') section = products(list,edit,record,url,user);
     else if (page === 'usuarios') section = users(list,get,edit,record,user);

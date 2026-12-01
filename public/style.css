@@ -405,3 +405,6 @@ meter::-moz-meter-bar { background: var(--meter-fill); border-radius: .5rem; }
   .print-sheet { display: block; }
   .print-sheet + .print-sheet { break-before: page; }
 }
+
+.customer-search { grid-template-columns: minmax(0, 36rem) auto; justify-content: start; }
+@media (max-width: 520px) { .customer-search { grid-template-columns: 1fr; } }
